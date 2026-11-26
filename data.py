@@ -109,6 +109,7 @@ def split_file_by_congress_and_chamber(fn, out_format):
             elif row[1] == "Senate":
                 current_chamber_short = "S"
             else:
+                # "President" is also a chamber
                 continue
             current_chamber = row[1]
             current_congress = int(row[0])
@@ -148,10 +149,10 @@ def findFL(members_path, votes_path):
         icspr = str(int(float(row[3])))
         try:
             member = members[icspr]
-        except:
-            if not icspr in not_found_members:
+        except KeyError:
+            # 99869-99913 are the presidents so far. 999999 is a House member.
+            if not(99869 <= int(icspr) < 999999) and (not icspr in not_found_members):
                 print("FindFL {}: members {} not found".format(members_path, icspr))
-                # these are all presidents whose positions on bills are listed as votes; we throw them away.
                 not_found_members.append(icspr)
             continue
         if int(row[2]) < member[0]:
@@ -189,7 +190,7 @@ def build_vote_matrix(members_path, votes_path, matrix_path):
             write_members = False
             for row in r:
                 icspr = int(float(row[MEM_icspr]))
-                icspr_to_key[icspr] = int(row[MEM_chamber_row_key])
+                icspr_to_key[icspr] = int(row[MEM_chamber_col_key])
     if write_members:
         with open(members_path, mode="w+", newline="", encoding="utf-8") as out:
             w = csv.writer(out)
@@ -216,7 +217,8 @@ def build_vote_matrix(members_path, votes_path, matrix_path):
                 col_i = icspr_to_key[icspr]
                 matrix_row[col_i] = int(float(row[VT_cast_code]))
             else:
-                if not icspr in not_found_members:
+                # 99869-99913 are the presidents so far. 999999 is a House member.
+                if not(99869 <= int(icspr) < 999999) and (not icspr in not_found_members):
                     print(f"build_vote_matrix {votes_path}: Vote found for member {icspr} with no member key")
                     not_found_members.append(icspr)
 
@@ -258,7 +260,7 @@ def compress_members_and_rollcalls():
 def main():
     parser = argparse.ArgumentParser(prog='data.py')
     parser.add_argument("phase", type=int, default=0, nargs="?")
-    parser.add_argument("-c", "--congress", default=0)
+    parser.add_argument("-c", "--congress", type=int, default=0)
     parser.add_argument("-d", "--dir", default="data")
     args = parser.parse_args()
 
@@ -277,7 +279,7 @@ def main():
         elif args.congress == CURRENT_CONGRESS:
             split_file_by_congress_and_chamber(f"raw/HS{args.congress}_members.csv", f"{out}/{{}}{{}}_members.csv")
             split_file_by_congress_and_chamber(f"raw/HS{args.congress}_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
-            split_file_by_congress_and_chamber(f"raw/HS{agrs.congress}_votes.csv", f"{out}/{{}}{{}}_votes.csv")
+            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_votes.csv", f"{out}/{{}}{{}}_votes.csv")
         else:
             split_file_by_congress_and_chamber("raw/HSall_members.csv", f"{out}/{{}}{{}}_members.csv")
             split_file_by_congress_and_chamber("raw/HSall_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
