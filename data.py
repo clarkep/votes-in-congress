@@ -60,73 +60,41 @@ VT_icspr = 3
 VT_cast_code = 4
 VT_prob = 5
 
-######################################## Precleaning ###############################################
-
-# These tasks are applied before data is checked in: downloading new data, and removing data from
-# the latest congress from HS_all_{type}.csv
-
-# Remove entries matching congress_n from HSAll_members, HSAll_rollcalls, and HSAll_votes. After
-# each Congress, we redownload the full database to get data corrections and updates, and remove
-# the partial data for the current Congress.
-def remove_congress_from_all(congress_n):
-    for data_type in ["members", "rollcalls", "votes"]:
-        print("removing {}...".format(data_type))
-        f = open("raw/HSAll_{}.csv".format(data_type), "r")
-        out = open("raw/HSAll_{}_new.csv".format(data_type), mode="w+", newline="",
-                                                 encoding="utf-8")
-        reader = csv.reader(f)
-        writer = csv.writer(out)
-        writer.writerow(next(reader)) # header
-        removed = 0
-        for row in reader:
-            if int(row[0])==congress_n:
-                removed += 1
-            else:
-                writer.writerow(row)
-        f.close()
-        out.close()
-        print("{} {} removed from HSAll".format(removed, data_type))
-
 ####################################################################################################
 
-def split_file_by_congress_and_chamber(fn, out_format):
+def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
     f = open(fn, "r", encoding="utf-8")
-    current_chamber = None
-    current_chamber_short = None
-    current_congress = 1
+    chamber = None
+    chamber_short = None
+    congress = 1
     reader = csv.reader(f)
     header = next(reader)
     current = [header]
     for row in reader:
-        if row[1] != current_chamber:
-            if current_chamber:
-                out = open(out_format.format(current_chamber_short, current_congress), "w+")
+        if row[1] != chamber:
+            if chamber:
+                out = open(out_format.format(chamber_short, congress), "w+")
                 writer = csv.writer(out)
                 writer.writerows(current)
                 out.close()
+                congress = None
+                chamber = None
             if row[1] == "House":
-                current_chamber_short = "H"
+                chamber_short = "H"
             elif row[1] == "Senate":
-                current_chamber_short = "S"
+                chamber_short = "S"
             else:
                 # "President" is also a chamber
                 continue
-            current_chamber = row[1]
-            current_congress = int(row[0])
+            if not include_current and int(row[0]) == CURRENT_CONGRESS:
+                continue
+            chamber = row[1]
+            congress = int(row[0])
+            print(congress, chamber)
             current = [header, row]
-            print(current_congress, current_chamber)
-        # if int(row[1]) != current_chamber:
-        #     next_i = int(row[0])
-        #     assert (next_i == current_congress + 1)
-        #     out = open(out_format.format(current_congress), mode="w+", newline="", encoding="utf-8")
-        #     writer = csv.writer(out)
-        #     writer.writerows(current)
-        #     out.close()
-        #     current_congress = next_i
-        #     current = [header, row]
         else:
             current.append(row)
-    out = open(out_format.format(current_chamber_short, current_congress), mode="w+", newline="",\
+    out = open(out_format.format(chamber_short, congress), mode="w+", newline="",\
         encoding="utf-8")
     writer = csv.writer(out)
     writer.writerows(current)
@@ -152,7 +120,7 @@ def findFL(members_path, votes_path):
         except KeyError:
             # 99869-99913 are the presidents so far. 999999 is a House member.
             if not(99869 <= int(icspr) < 999999) and (not icspr in not_found_members):
-                print("FindFL {}: members {} not found".format(members_path, icspr))
+                print("FindFL {}: member {} not found".format(members_path, icspr))
                 not_found_members.append(icspr)
             continue
         if int(row[2]) < member[0]:
@@ -273,13 +241,13 @@ def main():
             split_file_by_congress_and_chamber("raw/HSall_members.csv", f"{out}/{{}}{{}}_members.csv")
             split_file_by_congress_and_chamber("raw/HSall_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
             split_file_by_congress_and_chamber("raw/HSall_votes.csv", f"{out}/{{}}{{}}_votes.csv")
-            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_members.csv", f"{out}/{{}}{{}}_members.csv")
-            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
-            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_votes.csv", f"{out}/{{}}{{}}_votes.csv")
+            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_members.csv", f"{out}/{{}}{{}}_members.csv", include_current=True)
+            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv", include_current=True)
+            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_votes.csv", f"{out}/{{}}{{}}_votes.csv", include_current=True)
         elif args.congress == CURRENT_CONGRESS:
-            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_members.csv", f"{out}/{{}}{{}}_members.csv")
-            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
-            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_votes.csv", f"{out}/{{}}{{}}_votes.csv")
+            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_members.csv", f"{out}/{{}}{{}}_members.csv", include_current=True)
+            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv", include_current=True)
+            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_votes.csv", f"{out}/{{}}{{}}_votes.csv", include_current=True)
         else:
             split_file_by_congress_and_chamber("raw/HSall_members.csv", f"{out}/{{}}{{}}_members.csv")
             split_file_by_congress_and_chamber("raw/HSall_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
@@ -297,10 +265,3 @@ def main():
 
 
 main()
-# data_from_raw("data")
-# split_file_by_congress_and_chamber("raw/HS119_votes.csv", "data2/{}{}_votes.csv")
-# find_fl_all()
-# remove_congress_from_all(119)
-# list_sizes()
-# compress_members_and_rollcalls()
-# list_sizes(compressed=True)
