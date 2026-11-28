@@ -60,6 +60,9 @@ VT_icspr = 3
 VT_cast_code = 4
 VT_prob = 5
 
+ALL_congress = 0
+ALL_chamber = 1
+
 ####################################################################################################
 
 def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
@@ -71,7 +74,7 @@ def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
     header = next(reader)
     current = [header]
     for row in reader:
-        if row[1] != chamber:
+        if row[ALL_chamber] != chamber:
             if chamber:
                 out = open(out_format.format(chamber_short, congress), "w+")
                 writer = csv.writer(out)
@@ -79,17 +82,17 @@ def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
                 out.close()
                 congress = None
                 chamber = None
-            if row[1] == "House":
+            if row[ALL_chamber] == "House":
                 chamber_short = "H"
-            elif row[1] == "Senate":
+            elif row[ALL_chamber] == "Senate":
                 chamber_short = "S"
             else:
                 # "President" is also a chamber
                 continue
-            if not include_current and int(row[0]) == CURRENT_CONGRESS:
+            if not include_current and int(row[ALL_congress]) == CURRENT_CONGRESS:
                 continue
-            chamber = row[1]
-            congress = int(row[0])
+            chamber = row[ALL_chamber]
+            congress = int(row[ALL_congress])
             print(congress, chamber)
             current = [header, row]
         else:
@@ -100,39 +103,46 @@ def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
     writer.writerows(current)
     out.close()
 
-def findFL(members_path, votes_path):
-    f1 = open(members_path, "r")
-    f2 = open(votes_path, "r")
+def findFL(members_path, votes_path, out_path):
+    f_members = open(members_path, "r")
+    f_votes = open(votes_path, "r")
     members = {}
-    r1 = csv.reader(f1)
+    r_members = csv.reader(f_members)
     result = []
-    result.append(next(r1))
-    for row in r1:
+    result.append(next(r_members))
+    for row in r_members:
         result.append(row)
-        members[row[2]] = [9999999, -1]
-    r2 = csv.reader(f2)
-    next(r2)
+        members[row[MEM_icspr]] = [9999999, -1]
+    r_votes = csv.reader(f_votes)
+    next(r_votes)
     not_found_members = []
-    for row in r2:
-        icspr = str(int(float(row[3])))
+    for row in r_votes:
+        icspr = str(int(float(row[VT_icspr])))
         try:
-            member = members[icspr]
+            member_fl = members[icspr]
         except KeyError:
-            # 99869-99913 are the presidents so far. 999999 is a House member.
+            # 99869-99913 are the presidents so far. 999999 is actually a random House member.
             if not(99869 <= int(icspr) < 999999) and (not icspr in not_found_members):
                 print("FindFL {}: member {} not found".format(members_path, icspr))
                 not_found_members.append(icspr)
             continue
-        if int(row[2]) < member[0]:
-            member[0] = int(row[2])
-        if int(row[2]) > member[1]:
-            member[1] = int(row[2])
-    result[0] += ["first_roll", "last_roll"]
+        if int(row[VT_rollnumber]) < member_fl[0]:
+            member_fl[0] = int(row[VT_rollnumber])
+        if int(row[VT_rollnumber]) > member_fl[1]:
+            member_fl[1] = int(row[VT_rollnumber])
+    if (len(result[0]) < MEM_last_roll): # not a re-run
+        result[0] += [ "first_roll", "last_roll" ]
     for row in result[1:]:
-        row += members[row[2]]
-    out = open(members_path[:-4] + "_v2.csv", "w+")
-    w = csv.writer(out)
-    w.writerows(result)
+        if (len(row) > MEM_last_roll): # a re-run
+            row[MEM_first_roll] = members[row[MEM_icspr]][0]
+            row[MEM_last_roll] = members[row[MEM_icspr]][1]
+        else:
+            row += members[row[MEM_icspr]]
+    f_members.close()
+    f_votes.close()
+    with open(out_path, "w+") as out:
+        w = csv.writer(out)
+        w.writerows(result)
 
 def build_vote_matrix(members_path, votes_path, matrix_path):
     # augment members with keys
@@ -199,7 +209,7 @@ def list_sizes(compressed=False):
     rollcalls_sum = 0
     votes_sum = 0
     for i in range(1, CURRENT_CONGRESS+1):
-        mem_path = f"data/HS{i}_members_v2.csv.br" if compressed else f"data/HS{i}_members_v2.csv"
+        mem_path = f"data/HS{i}_members.csv.br" if compressed else f"data/HS{i}_members.csv"
         rollcalls_path = f"data/HS{i}_rollcalls.csv.br" if compressed else f"data/HS{i}_rollcalls.csv"
         votes_path = f"data/HS{i}_votes.csv"
 
@@ -216,7 +226,7 @@ def list_sizes(compressed=False):
 
 def compress_members_and_rollcalls():
     for i in range(1, CURRENT_CONGRESS+1):
-        for data_type in ["members_v2", "rollcalls"]:
+        for data_type in ["members", "rollcalls"]:
             path = f"data/HS{i}_{data_type}.csv"
             out_path= f"data/HS{i}_{data_type}.csv.br"
             print(f"Compressing {path}...")
@@ -255,13 +265,13 @@ def main():
     if args.phase == 2 or args.phase == 0:
         print("Finding first and last votes for members")
         for i in congresses:
-            findFL(f"{out}/H{i}_members.csv", f"{out}/H{i}_votes.csv")
-            findFL(f"{out}/S{i}_members.csv", f"{out}/S{i}_votes.csv")
+            findFL(f"{out}/H{i}_members.csv", f"{out}/H{i}_votes.csv", f"{out}/H{i}_members.csv")
+            findFL(f"{out}/S{i}_members.csv", f"{out}/S{i}_votes.csv", f"{out}/S{i}_members.csv")
     if args.phase == 3 or args.phase == 0:
         print("Building vote matrices")
         for i in congresses:
-            build_vote_matrix(f"{out}/H{i}_members_v2.csv", f"{out}/H{i}_votes.csv", f"{out}/H{i}_votematrix")
-            build_vote_matrix(f"{out}/S{i}_members_v2.csv", f"{out}/S{i}_votes.csv", f"{out}/S{i}_votematrix")
+            build_vote_matrix(f"{out}/H{i}_members.csv", f"{out}/H{i}_votes.csv", f"{out}/H{i}_votematrix")
+            build_vote_matrix(f"{out}/S{i}_members.csv", f"{out}/S{i}_votes.csv", f"{out}/S{i}_votematrix")
 
 
 main()
