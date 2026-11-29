@@ -113,6 +113,9 @@ def findFL(members_path, votes_path, out_path):
     result = []
     result.append(next(r_members))
     for row in r_members:
+        # Some congresses (115-117) have float-formatted party codes, e.g. "200.0"
+        if row[MEM_party_code]:
+            row[MEM_party_code] = str(int(float(row[MEM_party_code])))
         result.append(row)
         members[row[MEM_icpsr]] = [9999999, -1]
     r_votes = csv.reader(f_votes)
