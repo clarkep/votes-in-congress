@@ -69,8 +69,8 @@ const party_order_scores = {
 const MEM = {
     congress: 0,
     chamber: 1,
-    icspr: 2,
-    state_icspr: 3,
+    icpsr: 2,
+    state_icpsr: 3,
     district_code: 4,
     state: 5,
     party_code: 6,
@@ -102,18 +102,19 @@ const RC = {
     date: 3,
     session: 4,
     clerk_rollnumber: 5,
-    yea_count: 6,
-    nay_count: 7,
-    nominate_mid_1: 8,
-    nominate_mid_2: 9,
-    nominate_spread_1: 10,
-    nominate_spread_2: 11,
-    nominate_log_likelihood: 12,
-    bill_number: 13,
-    vote_result: 14,
-    vote_desc: 15,
-    vote_question: 16,
-    dtl_desc: 17,
+    majority_requirement: 6,
+    yea_count: 7,
+    nay_count: 8,
+    nominate_mid_1: 9,
+    nominate_mid_2: 10,
+    nominate_spread_1: 11,
+    nominate_spread_2: 12,
+    nominate_log_likelihood: 13,
+    bill_number: 14,
+    vote_result: 15,
+    vote_desc: 16,
+    vote_question: 17,
+    dtl_desc: 18,
 };
 
 // vote columns
@@ -121,7 +122,7 @@ const VT = {
     congress: 0,
     chamber: 1,
     rollnumber: 2,
-    icspr: 3,
+    icpsr: 3,
     cast_code: 4,
     prob: 5,
 };
@@ -213,7 +214,7 @@ function chamber_seats(which_chamber, how_many) {
             circle.order = Math.floor(theta)*rows.length + i;
             circle.setAttribute("order", circle.order.toString());
             // XXX see load_rollcall
-            circle.setAttribute("icspr", "-1");
+            circle.setAttribute("icpsr", "-1");
             seats.push(circle);
             theta += 180. / (n-1);
             seat_i += 1;
@@ -270,7 +271,7 @@ function senate_seat_groups(members) {
     for (let i=0; i<members.length; i++) {
         if (members[i][1] === "Senate") {
             let member = members[i];
-            let icspr = member[MEM.icspr];
+            let icpsr = member[MEM.icpsr];
             let state = member[MEM.state];
             if (states[state]) {
                 states[state].push(member);
@@ -320,7 +321,7 @@ function senate_seat_groups(members) {
 }
 
 /*
-  Returns: map in the form { [icspr]: seat }
+  Returns: map in the form { [icpsr]: seat }
 */
 function assign_seats(seat_groups, chamber_seats) {
     let result = {};
@@ -329,7 +330,7 @@ function assign_seats(seat_groups, chamber_seats) {
         let group = seat_groups[i];
         for (let j=0; j<group.length; j++) {
             let mem = group[j];
-            result[mem[MEM.icspr]] = chamber_seats[seat_i];
+            result[mem[MEM.icpsr]] = chamber_seats[seat_i];
         }
         seat_i += 1;
     }
@@ -353,12 +354,12 @@ function init_chamber(which_chamber, rollcalls, votes, members) {
     chamber.members = members;
     chamber.n_members = st.members.length;
 
-    chamber.icspr_to_member = {};
+    chamber.icpsr_to_member = {};
     for (let i=0; i<members.length; i++) {
         let mem = members[i];
-        chamber.icspr_to_member[mem[MEM.icspr]] = mem;
+        chamber.icpsr_to_member[mem[MEM.icpsr]] = mem;
     }
-    chamber.icspr_to_seat = assign_seats(seat_groups, chamber.seats);
+    chamber.icpsr_to_seat = assign_seats(seat_groups, chamber.seats);
 
     chamber.votes = votes;
 
@@ -409,8 +410,8 @@ function show_member_popup(seat_el, persist) {
     const off_y = (r - 2) * Math.sin(Math.PI / 3);
     popup.style.left = Math.round(elem_x + r + off_x - parent_x)+"px";
     popup.style.top = Math.round(elem_y + r - off_y - popup.clientHeight-parent_y)+"px";
-    const icspr = seat_el.getAttribute("icspr");
-    const member = st.chamber.icspr_to_member[icspr];
+    const icpsr = seat_el.getAttribute("icpsr");
+    const member = st.chamber.icpsr_to_member[icpsr];
     if (persist) {
         popup.setAttribute("persist", "true");
         seat_el.setAttribute("stroke", "#0ff");
@@ -429,7 +430,7 @@ function show_member_popup(seat_el, persist) {
 
 function reset_vote(chamber) {
     for (var i=0; i<chamber.seats.length; i++) {
-        chamber.seats[i].setAttribute("icspr", "-1");
+        chamber.seats[i].setAttribute("icpsr", "-1");
         chamber.seats[i].setAttribute("fill", "#888888");
     }
 }
@@ -564,13 +565,13 @@ function load_rollcall(chamber, rollnum) {
     let vote_cmp = { yea: { }, nay: { }, skip: { }};
     let misses = 0;
     for(const member of chamber.members) {
-        icspr = member[MEM.icspr];
+        let icpsr = member[MEM.icpsr];
         if (rollnum < member[MEM.first_vote]|| rollnum > member[MEM.last_vote]) {
             // presumably not in office at the time of the vote
             continue;
         }
         let col_key = Number(member[MEM.chamber_col_key]);
-        let seat = chamber.icspr_to_seat[icspr];
+        let seat = chamber.icpsr_to_seat[icpsr];
         if (seat) {
             let party_code = member[MEM.party_code];
             let vote = votes[(rollnum-1)*n_members+col_key];
@@ -583,14 +584,14 @@ function load_rollcall(chamber, rollnum) {
                 vote_cmp[vote_code][party_code] = 1;
             }
             seat.setAttribute("fill", fill);
-            seat.setAttribute("icspr", icspr);
+            seat.setAttribute("icpsr", icpsr);
         } else {
             misses += 1;
         }
     }
     // Find seats that are still unaccounted for
     for (let i=0; i<chamber.seats.length; i++) {
-        if (!chamber.icspr_to_member[chamber.seats[i].getAttribute("icspr")]) { // unknown member
+        if (!chamber.icpsr_to_member[chamber.seats[i].getAttribute("icpsr")]) { // unknown member
             if (vote_cmp.skip[328]) {
                 vote_cmp.skip[328] += 1;
             } else {
@@ -634,8 +635,8 @@ function chamber_mousedown(event) {
         // prevent immediately closing after the click that opens a popup with
         // member_search_result_chosen
         if (cls==="search-members-result" || cls==="seat") {
-            const icspr = event.target.getAttribute("icspr");
-            if (icspr && st.over_seat && icspr === st.over_seat.getAttribute("icspr")) {
+            const icpsr = event.target.getAttribute("icpsr");
+            if (icpsr && st.over_seat && icpsr === st.over_seat.getAttribute("icpsr")) {
                 return;
             }
         }
@@ -691,7 +692,7 @@ function select_member_result(el)
         old_el.style.backgroundColor = "#fff";
     }
     results_box.setAttribute("sel-index", Number(el.getAttribute("i")));
-    results_box.setAttribute("sel-icspr", Number(el.getAttribute("icspr")));
+    results_box.setAttribute("sel-icpsr", Number(el.getAttribute("icpsr")));
     el.style.backgroundColor = "#ddd";
     my_scroll_into_view(el, results_box);
 }
@@ -705,7 +706,7 @@ function member_search_result_chosen(el) {
     results_box.style.visibility = "hidden";
     */
 
-    show_member_popup(st.chamber.icspr_to_seat[Number(el.getAttribute("icspr"))], true);
+    show_member_popup(st.chamber.icpsr_to_seat[Number(el.getAttribute("icpsr"))], true);
 }
 
 function search_members(ev)
@@ -722,7 +723,7 @@ function search_members(ev)
                 && st.chamber.rollcall <= Number(member[MEM.last_vote])) {
                 const r = document.createElement("div");
                 r.setAttribute("class", "search-members-result");
-                r.setAttribute("icspr", member[MEM.icspr]);
+                r.setAttribute("icpsr", member[MEM.icpsr]);
                 r.setAttribute("i", i);
                 r.innerHTML = member[MEM.bioname];
                 r.addEventListener("mouseenter", (e) => select_member_result(e.target));
@@ -734,13 +735,13 @@ function search_members(ev)
         results_box.style.visibility = "visible";
         if (results_box.children.length > 0) {
             results_box.setAttribute("sel-index", "");
-            results_box.setAttribute("sel-icspr", "");
+            results_box.setAttribute("sel-icpsr", "");
             select_member_result(results_box.children[0]);
         }
     } else {
         results_box.style.visibility = "hidden";
         results_box.setAttribute("sel-index", "");
-        results_box.setAttribute("sel-icspr", "");
+        results_box.setAttribute("sel-icpsr", "");
     }
 }
 
@@ -974,7 +975,7 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
 
 function fetch_congress_run_main(congress_n, chamber) {
     const chamber_str = chamber == HOUSE ? "H" : "S";
-    const membersPromise = fetch(`data/${chamber_str}${congress_n}_members_v2.csv`).then(response => response.text());
+    const membersPromise = fetch(`data/${chamber_str}${congress_n}_members.csv`).then(response => response.text());
     const rollcallsPromise = fetch(`data/${chamber_str}${congress_n}_rollcalls.csv` ).then(response => response.text());
     const votesPromise = fetch(`data/${chamber_str}${congress_n}_votematrix`).then(response => response.arrayBuffer());
 

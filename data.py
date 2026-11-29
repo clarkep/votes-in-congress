@@ -10,8 +10,8 @@ CURRENT_CONGRESS = 119
 
 MEM_congress = 0
 MEM_chamber = 1
-MEM_icspr = 2
-MEM_state_icspr = 3
+MEM_icpsr = 2
+MEM_state_icpsr = 3
 MEM_district_code = 4
 MEM_state_abbrev = 5
 MEM_party_code = 6
@@ -40,23 +40,24 @@ RC_rollnumber = 2
 RC_date = 3
 RC_session = 4
 RC_clerk_rollnumber = 5
-RC_yea_count = 6
-RC_nay_count = 7
-RC_nominate_mid_1 = 8
-RC_nominate_mid_2 = 9
-RC_nominate_spread_1 = 10
-RC_nominate_spread_2 = 11
-RC_nominate_log_likelihood = 12
-RC_bill_number = 13
-RC_vote_result = 14
-RC_vote_desc = 15
-RC_vote_question = 16
-RC_dtl_desc = 17
+RC_majority_requirement = 6
+RC_yea_count = 7
+RC_nay_count = 8
+RC_nominate_mid_1 = 9
+RC_nominate_mid_2 = 10
+RC_nominate_spread_1 = 11
+RC_nominate_spread_2 = 12
+RC_nominate_log_likelihood = 13
+RC_bill_number = 14
+RC_vote_result = 15
+RC_vote_desc = 16
+RC_vote_question = 17
+RC_dtl_desc = 18
 
 VT_congress = 0
 VT_chamber = 1
 VT_rollnumber = 2
-VT_icspr = 3
+VT_icpsr = 3
 VT_cast_code = 4
 VT_prob = 5
 
@@ -66,7 +67,7 @@ ALL_chamber = 1
 ####################################################################################################
 
 def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
-    f = open(fn, "r", encoding="utf-8")
+    f = open(fn, "r", newline="", encoding="utf-8")
     chamber = None
     chamber_short = None
     congress = 1
@@ -76,8 +77,9 @@ def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
     for row in reader:
         if row[ALL_chamber] != chamber:
             if chamber:
-                out = open(out_format.format(chamber_short, congress), "w+")
-                writer = csv.writer(out)
+                out = open(out_format.format(chamber_short, congress), mode="w+", newline="",\
+                    encoding="utf-8")
+                writer = csv.writer(out, lineterminator="\n")
                 writer.writerows(current)
                 out.close()
                 congress = None
@@ -99,32 +101,32 @@ def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
             current.append(row)
     out = open(out_format.format(chamber_short, congress), mode="w+", newline="",\
         encoding="utf-8")
-    writer = csv.writer(out)
+    writer = csv.writer(out, lineterminator="\n")
     writer.writerows(current)
     out.close()
 
 def findFL(members_path, votes_path, out_path):
-    f_members = open(members_path, "r")
-    f_votes = open(votes_path, "r")
+    f_members = open(members_path, "r", newline="", encoding="utf-8")
+    f_votes = open(votes_path, "r", newline="", encoding="utf-8")
     members = {}
     r_members = csv.reader(f_members)
     result = []
     result.append(next(r_members))
     for row in r_members:
         result.append(row)
-        members[row[MEM_icspr]] = [9999999, -1]
+        members[row[MEM_icpsr]] = [9999999, -1]
     r_votes = csv.reader(f_votes)
     next(r_votes)
     not_found_members = []
     for row in r_votes:
-        icspr = str(int(float(row[VT_icspr])))
+        icpsr = str(int(float(row[VT_icpsr])))
         try:
-            member_fl = members[icspr]
+            member_fl = members[icpsr]
         except KeyError:
             # 99869-99913 are the presidents so far. 999999 is actually a random House member.
-            if not(99869 <= int(icspr) < 999999) and (not icspr in not_found_members):
-                print("FindFL {}: member {} not found".format(members_path, icspr))
-                not_found_members.append(icspr)
+            if not(99869 <= int(icpsr) < 999999) and (not icpsr in not_found_members):
+                print("FindFL {}: member {} not found".format(members_path, icpsr))
+                not_found_members.append(icpsr)
             continue
         if int(row[VT_rollnumber]) < member_fl[0]:
             member_fl[0] = int(row[VT_rollnumber])
@@ -134,23 +136,23 @@ def findFL(members_path, votes_path, out_path):
         result[0] += [ "first_roll", "last_roll" ]
     for row in result[1:]:
         if (len(row) > MEM_last_roll): # a re-run
-            row[MEM_first_roll] = members[row[MEM_icspr]][0]
-            row[MEM_last_roll] = members[row[MEM_icspr]][1]
+            row[MEM_first_roll] = members[row[MEM_icpsr]][0]
+            row[MEM_last_roll] = members[row[MEM_icpsr]][1]
         else:
-            row += members[row[MEM_icspr]]
+            row += members[row[MEM_icpsr]]
     f_members.close()
     f_votes.close()
-    with open(out_path, "w+") as out:
-        w = csv.writer(out)
+    with open(out_path, mode="w+", newline="", encoding="utf-8") as out:
+        w = csv.writer(out, lineterminator="\n")
         w.writerows(result)
 
 def build_vote_matrix(members_path, votes_path, matrix_path):
     # augment members with keys
     member_rows = []
-    icspr_to_key = {}
+    icpsr_to_key = {}
     write_members = True
     key_i = 0
-    with open(members_path, "r") as f:
+    with open(members_path, "r", newline="", encoding="utf-8") as f:
         r = csv.reader(f)
         header = next(r)
         assert "first_roll" in header and "last_roll" in header
@@ -158,47 +160,47 @@ def build_vote_matrix(members_path, votes_path, matrix_path):
             header.append("chamber_col_key")
             member_rows.append(header)
             for row in r:
-                icspr = int(float(row[MEM_icspr]))
-                if not icspr in icspr_to_key:
-                    icspr_to_key[icspr] = key_i
+                icpsr = int(float(row[MEM_icpsr]))
+                if not icpsr in icpsr_to_key:
+                    icpsr_to_key[icpsr] = key_i
                     key_i += 1
-                row.append(icspr_to_key[icspr])
+                row.append(icpsr_to_key[icpsr])
                 member_rows.append(row)
         else:
             write_members = False
             for row in r:
-                icspr = int(float(row[MEM_icspr]))
-                icspr_to_key[icspr] = int(row[MEM_chamber_col_key])
+                icpsr = int(float(row[MEM_icpsr]))
+                icpsr_to_key[icpsr] = int(row[MEM_chamber_col_key])
     if write_members:
         with open(members_path, mode="w+", newline="", encoding="utf-8") as out:
-            w = csv.writer(out)
+            w = csv.writer(out, lineterminator="\n")
             w.writerows(member_rows)
     # rollcall keys are the rollnumber(column 3) - 1.
     not_found_members = []
     vote_matrix_rows = 1
     vote_matrix = bytearray()
-    matrix_row = bytearray(len(icspr_to_key))
+    matrix_row = bytearray(len(icpsr_to_key))
     row_i = 0
-    with open(votes_path, "r") as f:
+    with open(votes_path, "r", newline="", encoding="utf-8") as f:
         r = csv.reader(f)
         header = next(r)
         for row in r:
             rollnum = int(row[VT_rollnumber])
-            icspr = int(float(row[VT_icspr]))
+            icpsr = int(float(row[VT_icpsr]))
             if rollnum - 1 != row_i:
                 row_i += 1
                 assert rollnum - 1 == row_i, "Expected votes.csv to have simply increasing rollnum 1->max"
                 vote_matrix += matrix_row
-                matrix_row = bytearray(len(icspr_to_key))
-            # assert icspr in icspr_to_key, "Unexpected member while building vote matrix"
-            if icspr in icspr_to_key:
-                col_i = icspr_to_key[icspr]
+                matrix_row = bytearray(len(icpsr_to_key))
+            # assert icpsr in icpsr_to_key, "Unexpected member while building vote matrix"
+            if icpsr in icpsr_to_key:
+                col_i = icpsr_to_key[icpsr]
                 matrix_row[col_i] = int(float(row[VT_cast_code]))
             else:
                 # 99869-99913 are the presidents so far. 999999 is a House member.
-                if not(99869 <= int(icspr) < 999999) and (not icspr in not_found_members):
-                    print(f"build_vote_matrix {votes_path}: Vote found for member {icspr} with no member key")
-                    not_found_members.append(icspr)
+                if not(99869 <= int(icpsr) < 999999) and (not icpsr in not_found_members):
+                    print(f"build_vote_matrix {votes_path}: Vote found for member {icpsr} with no member key")
+                    not_found_members.append(icpsr)
 
     vote_matrix += matrix_row
     with open(matrix_path, mode="wb+") as out:
