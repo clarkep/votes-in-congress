@@ -464,9 +464,11 @@ function badge_text_color(hex) {
 function update_chamber_rollcall_info(row) {
     const box = document.getElementById("chamber-rollcall-info");
     const trimmed_billnum = row[RC.bill_number].trim();
-    const d = new Date(row[RC.date]);
+    // Split the date by hand: new Date("YYYY-MM-DD") parses as UTC, which shows the previous day
+    // in US time zones.
+    const [year, month, day] = row[RC.date].split("-").map(Number);
     const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-    const rc_date = `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; //` + ' ' + now.getDate() + ' ' + now.getFullYear()); //Tuesday February 12 2013
+    const rc_date = `${months[month-1]} ${day}, ${year}`;
     const trimmed_desc = row[RC.vote_desc].trim();
     const trimmed_dtl = row[RC.dtl_desc].trim();
     const details = trimmed_desc ? trimmed_desc : (trimmed_dtl ? trimmed_dtl : "");
@@ -774,7 +776,7 @@ function rollcall_matches(row, query) {
     if (!query) {
         return true;
     }
-    const search_text = row[13] + row[15] + row[16] + row[17];
+    const search_text = row[RC.bill_number] + row[RC.vote_desc] + row[RC.vote_question] + row[RC.dtl_desc];
     return search_text.toLowerCase().includes(query.toLowerCase());
 }
 
