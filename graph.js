@@ -471,7 +471,7 @@ function update_chamber_rollcall_info(row) {
     const trimmed_dtl = row[RC.dtl_desc].trim();
     const details = trimmed_desc ? trimmed_desc : (trimmed_dtl ? trimmed_dtl : "");
 
-    box.innerHTML = `<div style='color: #000; flex: 0 0 auto; margin-right: 10px;'>${rc_date} </div><div style='min-width: 0; margin-left: auto;'><div class='rc-desc'><span style='font-weight: 600;'>Vote ${row[RC.rollnumber]}. </span>`
+    box.innerHTML = `<div style='color: #000; flex: 0 0 auto; margin-right: 25px;'>${rc_date} </div><div style='min-width: 0; margin-left: auto;'><div class='rc-desc'><span style='font-weight: 600;'>Vote ${row[RC.rollnumber]}. </span>`
         + (trimmed_billnum ?  `<span style='font-weight: normal;'>${trimmed_billnum} </span>` : "")
         + details
         + ` <span style='font-style: italic;'>${row[RC.vote_question]}</span></div></div>`;
