@@ -464,8 +464,6 @@ function badge_text_color(hex) {
 function update_chamber_rollcall_info(row) {
     const box = document.getElementById("chamber-rollcall-info");
     const trimmed_billnum = row[RC.bill_number].trim();
-    // Split the date by hand: new Date("YYYY-MM-DD") parses as UTC, which shows the previous day
-    // in US time zones.
     const [year, month, day] = row[RC.date].split("-").map(Number);
     const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const rc_date = `${months[month-1]} ${day}, ${year}`;
@@ -589,16 +587,6 @@ function load_rollcall(chamber, rollnum) {
             seat.setAttribute("icpsr", icpsr);
         } else {
             misses += 1;
-        }
-    }
-    // Find seats that are still unaccounted for
-    for (let i=0; i<chamber.seats.length; i++) {
-        if (!chamber.icpsr_to_member[chamber.seats[i].getAttribute("icpsr")]) { // unknown member
-            if (vote_cmp.skip[328]) {
-                vote_cmp.skip[328] += 1;
-            } else {
-                vote_cmp.skip[328] = 1;
-            }
         }
     }
     const rc = chamber.rollcalls[rollnum-1];
