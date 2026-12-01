@@ -8,7 +8,6 @@ var st = {
     members: null,
     // processed: seats are assigned per rollcall, see load_rollcall
     chamber: null,
-    prevent_hover: false,
     over_seat: null,
     cur_button: null,
 };
@@ -497,7 +496,7 @@ function chamber_mousemove(event) {
     const popup = document.querySelector("#member-popup");
     if (elem.tagName === "circle" && elem.getAttribute("class") == "seat") {
         const elem_r = Number(elem.getAttribute("r"));
-        if (!(elem == st.over_seat) && popup.getAttribute("persist")!=="true" && !st.prevent_hover) {
+        if (!(elem == st.over_seat) && popup.getAttribute("persist")!=="true") {
             show_member_popup(elem, false);
         }
     } else if (elem !== popup) {
@@ -758,15 +757,6 @@ function rollcall_table_clicked(event) {
 
 /************************************** Selections/main *******************************************/
 
-/* All of this is to prevent hover from being active when chamber/congress selectors are open */
-function congress_or_chamber_selector_opened(event) {
-    st.prevent_hover = true;
-}
-
-function congress_or_chamber_selector_closed(event) {
-    st.prevent_hover = false;
-}
-
 function congress_or_chamber_selected(event) {
     const select_congress = document.querySelector("#select-congress");
     const select_chamber = document.querySelector("#select-chamber");
@@ -791,8 +781,6 @@ function setup_congress_selector(initial_congress_n) {
     st.congress_selector = selector;
     selector.value = initial_congress_n.toString();
     selector.addEventListener("change", congress_or_chamber_selected);
-    selector.addEventListener("focus", congress_or_chamber_selector_opened);
-    selector.addEventListener("blur", congress_or_chamber_selector_closed);
 }
 
 function search_rollcalls(ev)
@@ -837,8 +825,6 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
 
     const select_chamber = document.querySelector("#select-chamber");
     select_chamber.addEventListener("change", congress_or_chamber_selected);
-    select_chamber.addEventListener("focus", congress_or_chamber_selector_opened);
-    select_chamber.addEventListener("blur", congress_or_chamber_selector_closed);
 
     load_rollcall(st.chamber, st.chamber.rollcall);
 
