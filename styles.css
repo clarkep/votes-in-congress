@@ -4,7 +4,7 @@ html, body {
     margin: 0;
     padding: 0;
     overflow-y: hidden;
-    font-family: "Times New Roman", "serif";
+    font-family: "Times New Roman", serif;
     box-sizing: border-box;
     background-color: #ffffff;
 }
@@ -19,7 +19,7 @@ header {
   line-height: 1.1;
   margin: 1.5rem 0;
   letter-spacing: -0.02em;
-  font-family: "Cormorant", "Times New Roman", "serif";
+  font-family: "Cormorant", "Times New Roman", serif;
   font-weight: 500;
 }
 
