@@ -6,7 +6,7 @@ var st = {
     rollcalls: null,
     votes: null,
     members: null,
-    // processed: filtered and containing seat assignments
+    // processed: seats are assigned per rollcall, see load_rollcall
     chamber: null,
     prevent_hover: false,
     over_seat: null,
@@ -21,7 +21,7 @@ const chamber_str = {
 }
 
 const vote_codes = {
-    0: "not_member", // Not a member when vote was taken
+    0: "not_member", // Not a member when vote was taken (no row in the vote data)
     1: "yea", // Yea
     2: "skip", // Paired Yea (part of a non-voting pair with an opposing member)
     3: "skip", // Announced Yea (it was announced that this member would have voted yea if present)
@@ -31,7 +31,6 @@ const vote_codes = {
     7: "skip", // Present (some Congreses)
     8: "skip", // Present (some Congresses)
     9: "skip", // Not Voting(Abstention)
-    100: "skip" // No entry in vote database
 };
 
 const vote_colors = {
@@ -173,7 +172,10 @@ function xy_in_rect(x, y, rect) {
 
 /************************************** Chamber ***************************************************/
 
-// Returns: sorted array of svg elements in the proper layout, but not assigned
+// Returns: sorted array of svg elements in the proper layout, but not assigned.
+// Rows fill from the inside out, each starting from the right. If there are more seats than the
+// normal layout holds (delegates voting in the House, for example) they wrap onto extra rows at
+// the back.
 function chamber_seats(which_chamber, how_many) {
     let svg = document.querySelector("#chamber");
     const scale = svg.clientHeight / 450.0;
@@ -198,6 +200,11 @@ function chamber_seats(which_chamber, how_many) {
     const origin_x = svgWidth / 2; const origin_My = 22 + c_r;
     let seats = [];
     let seat_i = 0;
+    let capacity = rows.reduce((acc, n) => acc + n, 0);
+    while (capacity < how_many) {
+        rows.push(rows[rows.length-1] + 3);
+        capacity += rows[rows.length-1];
+    }
     for (var i=0; i<rows.length && seat_i<how_many; i++) {
         let theta = 0;
         let n = rows[i];
@@ -213,8 +220,6 @@ function chamber_seats(which_chamber, how_many) {
             // XX Spots are ordered by angle, with row as a tie breaker
             circle.order = Math.floor(theta)*rows.length + i;
             circle.setAttribute("order", circle.order.toString());
-            // XXX see load_rollcall
-            circle.setAttribute("icpsr", "-1");
             seats.push(circle);
             theta += 180. / (n-1);
             seat_i += 1;
@@ -231,136 +236,27 @@ function chamber_order_score(mem) {
     return party_score + Number(mem[MEM.nominate_dim1]);
 }
 
-function house_seat_groups(members) {
-    let districts = {};
-    let seat_groups = [];
-    let group;
-    for (let i=0; i<members.length; i++) {
-        if (members[i][1] === "House") {
-            let member = members[i];
-            if (member[MEM.district_code] == 0) {
-                console.assert(["VI", "PR", "MP", "GU", "DC", "AS"].includes(member[MEM.state]));
-                continue;
-            } else {
-                // non voting territories
-                if (["VI", "PR", "MP", "GU", "DC", "AS"].includes(member[MEM.state])) {
-                    continue;
-                }
-                let district_code = member[MEM.state]+member[MEM.district_code].toString();
-                if (districts[district_code]) {
-                    group = districts[district_code];
-                    group.push(member);
-                    // sort by reverse time served(last vote - first vote)
-                    group.sort((a, b) =>
-                        (Number(b[MEM.last_vote])-Number(b[MEM.first_vote]))
-                        -(Number(a[MEM.last_vote])-Number(a[MEM.first_vote])));
-                } else {
-                    group = [member];
-                    districts[district_code] = group;
-                    seat_groups.push(group);
-                }
-            }
-        }
-    }
-    seat_groups.sort((a, b) => chamber_order_score(b[0])-chamber_order_score(a[0]));
-    return seat_groups;
-}
-
-function senate_seat_groups(members) {
-    let states = {};
-    for (let i=0; i<members.length; i++) {
-        if (members[i][1] === "Senate") {
-            let member = members[i];
-            let icpsr = member[MEM.icpsr];
-            let state = member[MEM.state];
-            if (states[state]) {
-                states[state].push(member);
-            } else {
-                states[state] = [member];
-            }
-        }
-    }
-    let states_arr = Object.values(states);
-    let seat_groups = [];
-    for (let i=0; i<states_arr.length; i++) {
-        let state = states_arr[i];
-        // sort by start date
-        state.sort((b, a) => (Number(b[MEM.first_vote])-Number(a[MEM.first_vote])));
-        let groupA = [state[0]];
-        let groupA_indices = [0];
-        let groupA_i = 0;
-        // Add senators who start immediately after the first senator finishes
-        // to the same seat group, "group A". Group B is everyone not in group A.
-        for (let j=1; j<state.length; j++) {
-            if (Number(state[j][MEM.first_vote])>=Number(groupA[groupA_i][MEM.last_vote])) {
-                groupA.push(state[j]);
-                groupA_indices.push(j);
-                groupA_i += 1;
-            }
-        }
-        for (let j=groupA_indices.length-1; j>= 0 ; j--) {
-            state.splice(groupA_indices[j], 1);
-        }
-        // sort by reverse time served(last vote - first vote)
-        groupA.sort((b, a) =>
-            (Number(a[MEM.last_vote])-Number(a[MEM.first_vote]))
-            -(Number(b[MEM.last_vote])-Number(b[MEM.first_vote])));
-        state.sort((b, a) =>
-            (Number(a[MEM.last_vote])-Number(a[MEM.first_vote]))
-            -(Number(b[MEM.last_vote])-Number(b[MEM.first_vote])));
-        seat_groups.push(groupA);
-        if (state.length) {
-            seat_groups.push(state);
-        } else {
-            // PA only had one senator in the 2nd Congress
-            console.log(`No second senator found in ${groupA[0][MEM.state]}`);
-        }
-    }
-    seat_groups.sort((a, b) => chamber_order_score(b[0])-chamber_order_score(a[0]));
-    return seat_groups;
-}
-
-/*
-  Returns: map in the form { [icpsr]: seat }
-*/
-function assign_seats(seat_groups, chamber_seats) {
-    let result = {};
-    let seat_i = 0;
-    for (let i=0; i<seat_groups.length; i++) {
-        let group = seat_groups[i];
-        for (let j=0; j<group.length; j++) {
-            let mem = group[j];
-            result[mem[MEM.icpsr]] = chamber_seats[seat_i];
-        }
-        seat_i += 1;
-    }
-    return result;
-}
-
 function init_chamber(which_chamber, rollcalls, votes, members) {
     let chamber = { which: which_chamber,
                     rollcall: 1
                 };
 
-    let seat_groups;
-    if (which_chamber==HOUSE) {
-        seat_groups = house_seat_groups(members);
-    } else {
-        seat_groups = senate_seat_groups(members);
+    chamber.members = members;
+    // width of a vote matrix row
+    chamber.n_members = 0;
+    for (const mem of members) {
+        chamber.n_members = Math.max(chamber.n_members, Number(mem[MEM.chamber_col_key]) + 1);
     }
 
-    chamber.seats = chamber_seats(which_chamber, seat_groups.length);
-
-    chamber.members = members;
-    chamber.n_members = st.members.length;
+    // filled in by load_rollcall
+    chamber.seats = [];
+    chamber.icpsr_to_seat = {};
 
     chamber.icpsr_to_member = {};
     for (let i=0; i<members.length; i++) {
         let mem = members[i];
         chamber.icpsr_to_member[mem[MEM.icpsr]] = mem;
     }
-    chamber.icpsr_to_seat = assign_seats(seat_groups, chamber.seats);
-
     chamber.votes = votes;
 
     chamber.rollcalls = rollcalls;
@@ -420,19 +316,8 @@ function show_member_popup(seat_el, persist) {
         popup.setAttribute("persist", "false");
         seat_el.setAttribute("stroke", "#000");
     }
-    if (!member) { // XXX see load_rollcall
-        popup.innerHTML = "Vacant";
-    } else {
-        popup.innerHTML = member[MEM.bioname];
-    }
+    popup.innerHTML = member[MEM.bioname];
     st.over_seat = seat_el;
-}
-
-function reset_vote(chamber) {
-    for (var i=0; i<chamber.seats.length; i++) {
-        chamber.seats[i].setAttribute("icpsr", "-1");
-        chamber.seats[i].setAttribute("fill", "#888888");
-    }
 }
 
 function result_short(result) {
@@ -552,43 +437,48 @@ function object_sum(obj) {
 
 function load_rollcall(chamber, rollnum) {
     /*
-       Sometimes a member is not listed at all on a vote, so we assign ids to
-       every seat based on members' first and last votes(I still don't have
-       their definitive start and end dates). However, if a member missed the
-       *first few* or *last few* votes of their term, they can't be found and
-       their seat will be listed as "Vacant".
+       The chamber is rebuilt for every rollcall from the members who have a row
+       in the vote data for it, whatever the row says. Nobody is assumed to be in
+       office between their rows, so a seat does not stay in the same place from
+       one rollcall to the next, and a member with no row (the Speaker, usually)
+       is not shown at all.
     */
+    if (st.over_seat) {
+        close_popup();
+    }
     const votes = chamber.votes;
-    const n_members = chamber.n_members;
-    console.log(`${n_members} in chamber table`);
-    const chamber_str = chamber.which == HOUSE ? "House" : "Senate";
-    let vote_cmp = { yea: { }, nay: { }, skip: { }};
-    let misses = 0;
-    for(const member of chamber.members) {
-        let icpsr = member[MEM.icpsr];
-        if (rollnum < member[MEM.first_vote]|| rollnum > member[MEM.last_vote]) {
-            // presumably not in office at the time of the vote
-            continue;
-        }
-        let col_key = Number(member[MEM.chamber_col_key]);
-        let seat = chamber.icpsr_to_seat[icpsr];
-        if (seat) {
-            let party_code = member[MEM.party_code];
-            let vote = votes[(rollnum-1)*n_members+col_key];
-            let vote_code = vote ? vote_codes[vote] : vote_codes[100];
-            let fill = vote_colors[vote_code][party_code] ? vote_colors[vote_code][party_code]
-                : vote_colors[vote_code][328];
-            if (vote_cmp[vote_code][party_code]) {
-                vote_cmp[vote_code][party_code] += 1;
-            } else {
-                vote_cmp[vote_code][party_code] = 1;
-            }
-            seat.setAttribute("fill", fill);
-            seat.setAttribute("icpsr", icpsr);
-        } else {
-            misses += 1;
+    const row_start = (rollnum-1)*chamber.n_members;
+    let present = [];
+    for (const member of chamber.members) {
+        if (votes[row_start+Number(member[MEM.chamber_col_key])]) {
+            present.push(member);
         }
     }
+    present.sort((a, b) => chamber_order_score(b)-chamber_order_score(a));
+
+    chamber.seats = chamber_seats(chamber.which, present.length);
+    chamber.icpsr_to_seat = {};
+    let vote_cmp = { yea: { }, nay: { }, skip: { }};
+    for (let i=0; i<present.length; i++) {
+        const member = present[i];
+        const seat = chamber.seats[i];
+        const icpsr = member[MEM.icpsr];
+        const party_code = member[MEM.party_code];
+        const vote = votes[row_start+Number(member[MEM.chamber_col_key])];
+        const vote_code = vote_codes[vote] ? vote_codes[vote] : "skip";
+        const fill = vote_colors[vote_code][party_code] ? vote_colors[vote_code][party_code]
+            : vote_colors[vote_code][328];
+        if (vote_cmp[vote_code][party_code]) {
+            vote_cmp[vote_code][party_code] += 1;
+        } else {
+            vote_cmp[vote_code][party_code] = 1;
+        }
+        seat.setAttribute("fill", fill);
+        seat.setAttribute("icpsr", icpsr);
+        chamber.icpsr_to_seat[icpsr] = seat;
+    }
+    draw_chamber(chamber);
+
     const rc = chamber.rollcalls[rollnum-1];
     if (object_sum(vote_cmp.yea) !== Number(rc[RC.yea_count])) {
         console.log(`Yea count mismatch: ${object_sum(vote_cmp.yea)} vs ${Number(rc[RC.yea_count])}`);
@@ -709,8 +599,7 @@ function search_members(ev)
         let i = 0;
         for(const member of st.chamber.members) {
             if (member[MEM.bioname].toLowerCase().includes(query.toLowerCase())
-                && st.chamber.rollcall >= Number(member[MEM.first_vote])
-                && st.chamber.rollcall <= Number(member[MEM.last_vote])) {
+                && st.chamber.icpsr_to_seat[member[MEM.icpsr]]) {
                 const r = document.createElement("div");
                 r.setAttribute("class", "search-members-result");
                 r.setAttribute("icpsr", member[MEM.icpsr]);
@@ -851,7 +740,6 @@ function rollcall_clicked(button) {
     if (st.cur_button === button) {
         return;
     }
-    reset_vote(st.chamber);
     if (st.cur_button) {
         unexpand_button(st.cur_button);
     }
@@ -944,8 +832,6 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     st.chamber_svg = document.querySelector("#chamber");
     st.chamber = init_chamber(chamber, st.rollcalls, st.votes, st.members);
 
-    // // Load whichever chamber is selected, on first run this is the House
-    draw_chamber(st.chamber);
     // xx load current search-box query?
     rollcall_table(st.chamber.rollcalls, st.chamber.which, "");
 
