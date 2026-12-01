@@ -833,6 +833,13 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     if (!st.congress_selector) { // first run
         setup_congress_selector(congress_n);
     }
+
+    // Highlight the initially loaded rollcall (needs st.congress_selector)
+    const button = document.querySelector(`#rollcalls .vote-button[vote-number="${st.chamber.rollcall}"]`);
+    if (button) {
+        st.cur_button = button;
+        expand_button(button, st.chamber.rollcall);
+    }
 }
 
 function fetch_congress_run_main(congress_n, chamber) {
