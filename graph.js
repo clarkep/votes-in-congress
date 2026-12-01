@@ -842,11 +842,33 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     }
 }
 
+// Written by data.py phase 4
+const DATA_DIR = "data_gz";
+
+// Fetches a gzipped file and returns its decompressed contents as an ArrayBuffer.
+async function fetch_gz(url) {
+    const response = await fetch(url);
+    if (!response.ok) {
+        throw new Error(`${url}: ${response.status} ${response.statusText}`);
+    }
+    const buf = await response.arrayBuffer();
+    const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+    // Some servers send .gz files with "Content-Encoding: gzip", and then the browser has already
+    // decompressed the body. Only decompress if the gzip magic number is still there.
+    if (head[0] !== 0x1f || head[1] !== 0x8b) {
+        return buf;
+    }
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Response(stream).arrayBuffer();
+}
+
 function fetch_congress_run_main(congress_n, chamber) {
     const chamber_str = chamber == HOUSE ? "H" : "S";
-    const membersPromise = fetch(`data/${chamber_str}${congress_n}_members.csv`).then(response => response.text());
-    const rollcallsPromise = fetch(`data/${chamber_str}${congress_n}_rollcalls.csv` ).then(response => response.text());
-    const votesPromise = fetch(`data/${chamber_str}${congress_n}_votematrix`).then(response => response.arrayBuffer());
+    const prefix = `${DATA_DIR}/${chamber_str}${congress_n}`;
+    const utf8 = new TextDecoder();
+    const membersPromise = fetch_gz(`${prefix}_members.csv.gz`).then(buf => utf8.decode(buf));
+    const rollcallsPromise = fetch_gz(`${prefix}_rollcalls.csv.gz`).then(buf => utf8.decode(buf));
+    const votesPromise = fetch_gz(`${prefix}_votematrix.gz`);
 
     Promise.all([membersPromise, rollcallsPromise, votesPromise]).then(values => congress_main(...values, congress_n, chamber));
 }

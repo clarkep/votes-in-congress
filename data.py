@@ -3,7 +3,7 @@
 import csv
 import os
 import pdb
-import brotli
+import gzip
 import argparse
 
 CURRENT_CONGRESS = 119
@@ -229,22 +229,31 @@ def list_sizes(compressed=False):
 
     print(f"Totals: {members_sum/1e6}, {rollcalls_sum/1e6}, {votes_sum/1e6}")
 
-def compress_members_and_rollcalls():
-    for i in range(1, CURRENT_CONGRESS+1):
-        for data_type in ["members", "rollcalls"]:
-            path = f"data/HS{i}_{data_type}.csv"
-            out_path= f"data/HS{i}_{data_type}.csv.br"
-            print(f"Compressing {path}...")
-            with open(path, "rb") as f, open(out_path, "wb+") as out:
-                data = f.read()
-                compressed = brotli.compress(data, quality=11, lgwin=22)
-                out.write(compressed)
+def compress_data(in_dir, out_dir, congresses):
+    os.makedirs(out_dir, exist_ok=True)
+    in_sum = 0
+    out_sum = 0
+    for i in congresses:
+        for chamber in ["H", "S"]:
+            for suffix in ["members.csv", "rollcalls.csv", "votematrix"]:
+                path = f"{in_dir}/{chamber}{i}_{suffix}"
+                out_path = f"{out_dir}/{chamber}{i}_{suffix}.gz"
+                with open(path, "rb") as f:
+                    data = f.read()
+                # mtime=0 keeps the output identical between runs
+                compressed = gzip.compress(data, compresslevel=9, mtime=0)
+                with open(out_path, "wb") as out_f:
+                    out_f.write(compressed)
+                in_sum += len(data)
+                out_sum += len(compressed)
+    print(f"Compressed {in_sum/1e6:.1f} MB to {out_sum/1e6:.1f} MB in {out_dir}/")
 
 def main():
     parser = argparse.ArgumentParser(prog='data.py')
     parser.add_argument("phase", type=int, default=0, nargs="?")
     parser.add_argument("-c", "--congress", type=int, default=0)
     parser.add_argument("-d", "--dir", default="data")
+    parser.add_argument("-z", "--zdir", default="data_gz", help="output directory for compressed files")
     args = parser.parse_args()
 
     out = args.dir
@@ -277,6 +286,8 @@ def main():
         for i in congresses:
             build_vote_matrix(f"{out}/H{i}_members.csv", f"{out}/H{i}_votes.csv", f"{out}/H{i}_votematrix")
             build_vote_matrix(f"{out}/S{i}_members.csv", f"{out}/S{i}_votes.csv", f"{out}/S{i}_votematrix")
-
+    if args.phase == 4 or args.phase == 0:
+        print("Compressing data")
+        compress_data(out, args.zdir, congresses)
 
 main()
