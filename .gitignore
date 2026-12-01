@@ -1,5 +1,5 @@
-data/
-data_gz/
+/data/
+.claude
 
 .DS_Store
 ._*

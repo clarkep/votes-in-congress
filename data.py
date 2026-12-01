@@ -4,6 +4,8 @@ import csv
 import os
 import pdb
 import gzip
+import glob
+import shutil
 import argparse
 
 CURRENT_CONGRESS = 119
@@ -247,14 +249,28 @@ def compress_data(in_dir, out_dir, congresses):
                     out_f.write(compressed)
                 in_sum += len(data)
                 out_sum += len(compressed)
-    print(f"Compressed {in_sum/1e6:.1f} MB to {out_sum/1e6:.1f} MB in {out_dir}/")
+    print(f"Compressed {in_sum/1e6:.1f} MB to {out_sum/1e6:.1f} MB")
+
+def build_site(src_dir, data_dir, site_dir):
+    site_data_dir = f"{site_dir}/data"
+    os.makedirs(site_data_dir, exist_ok=True)
+    n_src = 0
+    for name in sorted(os.listdir(src_dir)):
+        path = f"{src_dir}/{name}"
+        if os.path.isfile(path):
+            shutil.copyfile(path, f"{site_dir}/{name}")
+            n_src += 1
+    data_paths = sorted(glob.glob(f"{data_dir}/*.gz"))
+    for path in data_paths:
+        shutil.copyfile(path, f"{site_data_dir}/{os.path.basename(path)}")
+    # Tells GitHub Pages to serve the files as they are instead of running Jekyll on them
+    open(f"{site_dir}/.nojekyll", "w").close()
 
 def main():
     parser = argparse.ArgumentParser(prog='data.py')
     parser.add_argument("phase", type=int, default=0, nargs="?")
     parser.add_argument("-c", "--congress", type=int, default=0)
     parser.add_argument("-d", "--dir", default="data")
-    parser.add_argument("-z", "--zdir", default="data_gz", help="output directory for compressed files")
     args = parser.parse_args()
 
     out = args.dir
@@ -290,6 +306,9 @@ def main():
             build_vote_matrix(f"{out}/S{i}_members.csv", f"{out}/S{i}_votes.csv", f"{out}/S{i}_votematrix")
     if args.phase == 4 or args.phase == 0:
         print("Compressing data")
-        compress_data(out, args.zdir, congresses)
+        compress_data(out, args.dir, congresses)
+    if args.phase == 5 or args.phase == 0:
+        print("Moving site data to _site")
+        build_site("src", out, "_site")
 
 main()

@@ -842,8 +842,7 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     }
 }
 
-// Written by data.py phase 4
-const DATA_DIR = "data_gz";
+const DATA_DIR = "data";
 
 // Fetches a gzipped file and returns its decompressed contents as an ArrayBuffer.
 async function fetch_gz(url) {
