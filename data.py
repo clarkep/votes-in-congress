@@ -99,11 +99,12 @@ def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
             current = [header, row]
         else:
             current.append(row)
-    out = open(out_format.format(chamber_short, congress), mode="w+", newline="",\
-        encoding="utf-8")
-    writer = csv.writer(out, lineterminator="\n")
-    writer.writerows(current)
-    out.close()
+    if chamber:
+        out = open(out_format.format(chamber_short, congress), mode="w+", newline="",\
+            encoding="utf-8")
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerows(current)
+        out.close()
 
 def findFL(members_path, votes_path, out_path):
     f_members = open(members_path, "r", newline="", encoding="utf-8")
@@ -257,6 +258,7 @@ def main():
     args = parser.parse_args()
 
     out = args.dir
+    os.makedirs(out, exist_ok=True)
     congresses = list(range(1, CURRENT_CONGRESS+1)) if args.congress==0 else [args.congress]
 
     if args.phase == 1 or args.phase == 0:
