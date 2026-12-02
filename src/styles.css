@@ -4,11 +4,17 @@ html, body {
     margin: 0;
     padding: 0;
     overflow-y: hidden;
+    overflow-x: hidden;
     font-family: "Times New Roman", serif;
     box-sizing: border-box;
     background-color: #ffffff;
     /* selection is off by default and enabled per text element. */
     user-select: none;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
 }
 
 #page-title,
@@ -35,28 +41,33 @@ header {
 
 #main {
   width: 100%;
+  flex: 1;
   display: flex;
   flex-direction: row;
   justify-content: center;
   padding-top: 30px;
+  padding-bottom: 2%;
   gap: 10px;
 }
 
 #chamber-box {
   position: relative;
   width: 70vw;
-  height: 36vw;
   background-color: #ffffff;
+  border: 2px solid rgb(140 140 140);
+  display: flex;
+  flex-direction: column;
 /*
   min-width: 800px;
   min-height: 450px;
 */
 }
 
+/* The controls above the chamber box are offset by an extra 2px for the box's border */
 #select-congress {
   position: absolute;
-  left: 0px;
-  top: -26px;
+  left: -2px;
+  top: -28px;
   height: 25px;
   width: 200px;
 }
@@ -64,15 +75,15 @@ header {
 #select-chamber {
   position: absolute;
   height: 25px;
-  top: -26px;
-  left: 205px;
+  top: -28px;
+  left: 203px;
 }
 
 #search-members {
   position: absolute;
   height: 25px;
-  top: -26px;
-  right: 0px;
+  top: -28px;
+  right: -2px;
 }
 
 #search-members-input {
@@ -115,8 +126,8 @@ header {
 {
   position: absolute;
   width: 400px;
-  top: -1px;
-  right: -3px;
+  top: -3px;
+  right: -5px;
   background: white;
   opacity: 1;
 /*
@@ -137,15 +148,14 @@ header {
 }
 
 #chamber {
-  position: absolute;
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
-  height: 100%;
   box-sizing: border-box;
-  border: 2px solid rgb(140 140 140);
 }
 
 #chamber-rollcall-info {
-  position: absolute;
+  /* position: absolute; */
   left: 0px;
   top: 0px;
   width: calc(100% - 8px);
@@ -234,8 +244,6 @@ header {
 */
   /* reset by handle_resize: this is the value for large widths  */
   width: 26vw;
-  height: 36vw;
-
 }
 
 #rollcalls {

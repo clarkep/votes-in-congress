@@ -177,12 +177,6 @@ function xy_in_rect(x, y, rect) {
 // the back.
 function chamber_seats(which_chamber, how_many) {
     let svg = document.querySelector("#chamber");
-    const scale = svg.clientHeight / 450.0;
-    const vb_width = svg.clientWidth / scale;
-    console.log(svg.clientWidth, svg.clientHeight, vb_width, scale);
-    svg.setAttribute("viewBox", `0 0 ${vb_width} 450`);
-    const svgWidth = vb_width;
-    const svgHeight = 450;
     let rows, c_r, d_r, r;
     if (which_chamber == HOUSE) {
         rows = [ 22, 25, 31, 34, 38, 41, 43, 45, 47, 53, 56];
@@ -195,8 +189,6 @@ function chamber_seats(which_chamber, how_many) {
         d_r = 40;
         r = 170;
     }
-    // My: a y coordinate that points up. Transformed with svgHeight-My
-    const origin_x = svgWidth / 2; const origin_My = 22 + c_r;
     let seats = [];
     let seat_i = 0;
     let capacity = rows.reduce((acc, n) => acc + n, 0);
@@ -204,6 +196,16 @@ function chamber_seats(which_chamber, how_many) {
         rows.push(rows[rows.length-1] + 3);
         capacity += rows[rows.length-1];
     }
+    // The viewBox fits the seats with an even margin. The svg then scales it to fit the smaller
+    // of the available width and height, and centers it in the available space.
+    const outer_r = r + (rows.length-1)*d_r + c_r;
+    const margin = 10;
+    const svgWidth = 2*(outer_r + margin);
+    const svgHeight = margin + c_r + outer_r + margin;
+    svg.setAttribute("viewBox", `0 0 ${svgWidth} ${svgHeight}`);
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    // My: a y coordinate that points up. Transformed with svgHeight-My
+    const origin_x = svgWidth / 2; const origin_My = margin + c_r;
     for (var i=0; i<rows.length && seat_i<how_many; i++) {
         let theta = 0;
         let n = rows[i];
@@ -525,15 +527,24 @@ function chamber_mousedown(event) {
 
 function reposition_label() {
     const summ = document.querySelector("#vote-summary");
-    const normal_w = 800;
-    const normal_size = 0.85;
-    const rect = st.chamber_svg.getBoundingClientRect();
-    const svg_w = rect.width;
-    const svg_h = rect.height;
-    summ.style.fontSize = (normal_size * (svg_w/normal_w)).toString() + "rem";
+    const ctm = st.chamber_svg.getScreenCTM();
+    if (!ctm) {
+        return;
+    }
+    const vb = st.chamber_svg.viewBox.baseVal;
+    // #vote-summary is positioned relative to the inside of the chamber box's border
+    const box_el = document.getElementById("chamber-box");
+    const box_rect = box_el.getBoundingClientRect();
+    const box = { left: box_rect.left + box_el.clientLeft, top: box_rect.top + box_el.clientTop };
+    const scale = ctm.a;
+    summ.style.fontSize = (0.93 * scale).toString() + "rem";
     const w = summ.clientWidth;
-    summ.style.top = (0.77 * svg_h).toString() + "px";
-    summ.style.left = (0.5 * svg_w - 0.5*w).toString() + "px";
+    const center_x = ctm.e + scale*(vb.x + vb.width/2) - box.left;
+    // In the open middle of the hemicycle, with its bottom level with the bottom of the seats
+    // (the viewBox has a margin of 10 below them)
+    const top_y = ctm.f + scale*(vb.y + vb.height - 10) - summ.offsetHeight - box.top;
+    summ.style.top = top_y.toString() + "px";
+    summ.style.left = (center_x - 0.5*w).toString() + "px";
 }
 
 function resize_chamber() {
@@ -873,37 +884,37 @@ function fetch_congress_run_main(congress_n, chamber) {
 }
 
 function handle_resize(event) {
-    const chamber_box = document.getElementById("chamber-box");
-    const rollcalls_box = document.getElementById("rollcalls-box");
-    const w2 = 1720;
-    const w1 = 1300;
-    // e.g. 76vw -> .76
-    const chamber_p = .70;
-    const rollcalls_p = .26;
-    console.log(chamber_p, rollcalls_p);
-    const both_p = chamber_p + rollcalls_p;
-    const padding_p = 1 - chamber_p - rollcalls_p;
-    const gap = 10;
-    const wprime = window.innerWidth - gap;
-    if (wprime > w2) {
-        // full padding above w2
-        const padding = padding_p * window.innerWidth;
-        const chamber_w = (wprime - padding) * (chamber_p / both_p);
-        chamber_box.style.width = Math.round(chamber_w).toString() + "px";
-        const rollcalls_w = (wprime - padding) * (rollcalls_p / both_p);
-        rollcalls_box.style.width = Math.round(rollcalls_w).toString() + "px";
-    } else if (wprime > w1) {
-        // padding scales down between w2 and w1
-        const padding = ((wprime - w1) / (w2 - w1)) * padding_p * window.innerWidth;
-        const chamber_w = (wprime - padding) * (chamber_p / both_p);
-        chamber_box.style.width = Math.round(chamber_w).toString() + "px";
-        const rollcalls_w = (wprime - padding) * (rollcalls_p / both_p);
-        rollcalls_box.style.width = Math.round(rollcalls_w).toString() + "px";
-    } else {
-        // no padding below w1
-        chamber_box.style.width = Math.round((chamber_p/both_p)*wprime).toString() + "px";
-        rollcalls_box.style.width = Math.round((rollcalls_p/both_p)*wprime).toString() + "px";
-    }
+    // const chamber_box = document.getElementById("chamber-box");
+    // const rollcalls_box = document.getElementById("rollcalls-box");
+    // const w2 = 1720;
+    // const w1 = 1300;
+    // // e.g. 76vw -> .76
+    // const chamber_p = .70;
+    // const rollcalls_p = .26;
+    // console.log(chamber_p, rollcalls_p);
+    // const both_p = chamber_p + rollcalls_p;
+    // const padding_p = 1 - chamber_p - rollcalls_p;
+    // const gap = 10;
+    // const wprime = window.innerWidth - gap;
+    // if (wprime > w2) {
+    //     // full padding above w2
+    //     const padding = padding_p * window.innerWidth;
+    //     const chamber_w = (wprime - padding) * (chamber_p / both_p);
+    //     chamber_box.style.width = Math.round(chamber_w).toString() + "px";
+    //     const rollcalls_w = (wprime - padding) * (rollcalls_p / both_p);
+    //     rollcalls_box.style.width = Math.round(rollcalls_w).toString() + "px";
+    // } else if (wprime > w1) {
+    //     // padding scales down between w2 and w1
+    //     const padding = ((wprime - w1) / (w2 - w1)) * padding_p * window.innerWidth;
+    //     const chamber_w = (wprime - padding) * (chamber_p / both_p);
+    //     chamber_box.style.width = Math.round(chamber_w).toString() + "px";
+    //     const rollcalls_w = (wprime - padding) * (rollcalls_p / both_p);
+    //     rollcalls_box.style.width = Math.round(rollcalls_w).toString() + "px";
+    // } else {
+    //     // no padding below w1
+    //     chamber_box.style.width = Math.round((chamber_p/both_p)*wprime).toString() + "px";
+    //     rollcalls_box.style.width = Math.round((rollcalls_p/both_p)*wprime).toString() + "px";
+    // }
     resize_chamber();
 }
 
