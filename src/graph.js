@@ -489,6 +489,7 @@ function load_rollcall(chamber, rollnum) {
     }
     update_chamber_rollcall_info(rc);
     update_label(rc, vote_cmp);
+    fit_rollcall_info();
 }
 
 // This handles mouse moves for the whole document. That way it can remove the popup when necessary
@@ -547,6 +548,21 @@ function reposition_label() {
     summ.style.left = (center_x - 0.5*w).toString() + "px";
 }
 
+// Let the rollcall description use extra lines as long as they remain above the seats.
+function fit_rollcall_info() {
+    const desc = document.querySelector("#chamber-rollcall-info .rc-desc");
+    const ctm = st.chamber_svg.getScreenCTM();
+    if (!desc || !ctm) {
+        return;
+    }
+    const vb = st.chamber_svg.viewBox.baseVal;
+    // the viewBox has a margin of 10 above the seats
+    const seats_top = ctm.f + ctm.d*(vb.y + 10);
+    const line_h = parseFloat(getComputedStyle(desc).lineHeight);
+    const lines = Math.floor((seats_top - desc.getBoundingClientRect().top) / line_h);
+    desc.style.webkitLineClamp = Math.max(1, lines).toString();
+}
+
 function resize_chamber() {
     const search_members_input = document.getElementById("search-members-input");
     const remain = document.getElementById("chamber-box").getBoundingClientRect().right
@@ -558,6 +574,7 @@ function resize_chamber() {
     }
 
     reposition_label();
+    fit_rollcall_info();
 }
 
 /******** Member search **********/
