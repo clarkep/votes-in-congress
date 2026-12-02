@@ -7,6 +7,16 @@ html, body {
     font-family: "Times New Roman", serif;
     box-sizing: border-box;
     background-color: #ffffff;
+    /* selection is off by default and enabled per text element. */
+    user-select: none;
+}
+
+#page-title,
+#chamber-rollcall-info > div:first-child,
+#chamber-rollcall-info .rc-desc,
+#vote-summary,
+#member-popup {
+    user-select: text;
 }
 
 header {

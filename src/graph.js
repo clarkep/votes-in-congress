@@ -911,13 +911,6 @@ function main() {
     window.addEventListener("resize", handle_resize);
 
     fetch_congress_run_main(119, HOUSE);
-
-    // prevent double click from annoyingly selecting text
-    document.addEventListener("mousedown", function(event) {
-      if (event.detail > 1) {
-        event.preventDefault();
-      }
-    }, false);
 }
 
 // do not run when imported from test harness
