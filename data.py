@@ -6,9 +6,14 @@ import pdb
 import gzip
 import glob
 import shutil
+import time
 import argparse
+import http.client
+import urllib.request
 
 CURRENT_CONGRESS = 119
+
+VOTEVIEW_URL = "https://voteview.com/static/data/out"
 
 MEM_congress = 0
 MEM_chamber = 1
@@ -67,6 +72,37 @@ ALL_congress = 0
 ALL_chamber = 1
 
 ####################################################################################################
+
+def download_raw(name, raw_dir="raw", tries=3):
+    # name is "HSall" or "HS<congress>". Downloads the members, rollcalls and votes files.
+    os.makedirs(raw_dir, exist_ok=True)
+    for kind in ["members", "rollcalls", "votes"]:
+        fn = f"{name}_{kind}.csv"
+        url = f"{VOTEVIEW_URL}/{kind}/{fn}"
+        path = f"{raw_dir}/{fn}"
+        # Download to a temporary file so that a failed download doesn't clobber the existing one
+        tmp_path = path + ".part"
+        for attempt in range(1, tries+1):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as resp, open(tmp_path, "wb") as f:
+                    expected = resp.headers.get("Content-Length")
+                    shutil.copyfileobj(resp, f, 1 << 20)
+                size = os.path.getsize(tmp_path)
+                if expected is not None and size != int(expected):
+                    raise OSError(f"got {size} of {expected} bytes")
+                with open(tmp_path, "rb") as f:
+                    if f.read(9) != b"congress,":
+                        raise OSError("doesn't look like a voteview csv")
+                break
+            except (OSError, http.client.HTTPException) as e:
+                print(f"Downloading {fn} failed (attempt {attempt}/{tries}): {e}")
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                if attempt == tries:
+                    raise SystemExit(f"Could not download {url}")
+                time.sleep(10)
+        os.replace(tmp_path, path)
+        print(f"Downloaded {fn} ({size/1e6:.1f} MB)")
 
 def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
     f = open(fn, "r", newline="", encoding="utf-8")
@@ -270,12 +306,25 @@ def main():
     parser = argparse.ArgumentParser(prog='data.py')
     parser.add_argument("phase", type=int, default=0, nargs="?")
     parser.add_argument("-c", "--congress", type=int, default=0)
-    parser.add_argument("-d", "--dir", default="data")
+    parser.add_argument("-d", "--scratch", default="data")
+    parser.add_argument("-s", "--site", default="_site")
+    parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--current", action="store_true")
     args = parser.parse_args()
 
-    out = args.dir
+    if args.current:
+        args.congress = CURRENT_CONGRESS
+
+    out = args.scratch
     os.makedirs(out, exist_ok=True)
     congresses = list(range(1, CURRENT_CONGRESS+1)) if args.congress==0 else [args.congress]
+
+    if args.refresh:
+        print("Downloading from voteview....")
+        if args.congress != CURRENT_CONGRESS:
+            download_raw("HSall")
+        if args.congress == 0 or args.congress == CURRENT_CONGRESS:
+            download_raw(f"HS{CURRENT_CONGRESS}")
 
     if args.phase == 1 or args.phase == 0:
         print("Splitting files....")
@@ -306,9 +355,9 @@ def main():
             build_vote_matrix(f"{out}/S{i}_members.csv", f"{out}/S{i}_votes.csv", f"{out}/S{i}_votematrix")
     if args.phase == 4 or args.phase == 0:
         print("Compressing data")
-        compress_data(out, args.dir, congresses)
+        compress_data(out, out, congresses)
     if args.phase == 5 or args.phase == 0:
-        print("Moving site data to _site")
-        build_site("src", out, "_site")
+        print(f"Moving site data to {args.site}")
+        build_site("src", out, args.site)
 
 main()
