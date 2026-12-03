@@ -21,6 +21,7 @@ body {
 #chamber-rollcall-info > div:first-child,
 #chamber-rollcall-info .rc-desc,
 #vote-summary,
+#rollcalls,
 #member-popup {
     user-select: text;
 }
@@ -281,6 +282,7 @@ header {
   padding: 2px 15px 2px 5px;
   border-bottom: 1px solid black;
   width: 100%;
+  /* only the active button is selectable */
   user-select: none;
   position: relative;
 /*  display: grid;
@@ -292,8 +294,9 @@ header {
 }
 
 .vote-button.active {
+  user-select: text;
 /*  border: 2px solid black;*/
-  background-color: #f2f2f2;
+  background-color: #ececec;
   border-left: 1px solid black;
 }
 

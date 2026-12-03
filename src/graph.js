@@ -730,7 +730,6 @@ function expand_button(button, vote_n) {
     button.parentElement.style.borderColor = "#888888";
     button.style.backgroundColor = "#ffffff";
     */
-    button.style.userSelect = "auto";
     // const table = document.querySelector("#rollcalls");
     // table.scrollTo(0, button.offsetTop);
     const row = st.chamber.rollcalls[vote_n - 1];
@@ -757,7 +756,6 @@ function unexpand_button(button) {
     button.parentElement.style.borderColor = "";
     button.style.height = "";
     button.style.backgroundColor = "";
-    button.style.userSelect = "";
     const vote_n = Number(button.getAttribute("vote-number"));
     const row = st.chamber.rollcalls[vote_n - 1];
     button.innerHTML = rollcall_list_entry_content(row);
