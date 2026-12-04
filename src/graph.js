@@ -10,6 +10,11 @@ var st = {
     chamber: null,
     over_seat: null,
     cur_button: null,
+    // Search indices. null: not loaded (yet), false: failed to load.
+    member_index: null,
+    rollcall_index: null,
+    // The rollcall table shows the search results only while the rollcall search box has the focus
+    rollcall_search: false,
 };
 
 const HOUSE = 0;
@@ -167,6 +172,103 @@ function degatan2(y, x) {
 
 function xy_in_rect(x, y, rect) {
     return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+}
+
+function ordinal(i) {
+    const normal_endings = [ "th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"];
+    return i.toString() + (((i%100) >= 10 && (i%100) < 20 ) ? "th" : normal_endings[i % 10]);
+}
+
+/************************************** Search index **********************************************/
+
+// The indices are built by build_search_index in data.py. Each is an object of columns
+// { name: [values...], ... } with the most recent congress first.
+//   search_members: congress, chamber, icpsr, bioname, party_code, state (one entry per member per
+//     congress)
+//   search_rollcalls: congress, chamber, rollnumber, date, vote_result, bill_number, vote_question,
+//     vote_desc, dtl_desc
+
+const MAX_GLOBAL_MEMBER_RESULTS = 50;
+const MAX_GLOBAL_ROLLCALL_RESULTS = 100;
+
+async function fetch_json_gz(url) {
+    return JSON.parse(new TextDecoder().decode(await fetch_gz(url)));
+}
+
+function load_member_index() {
+    fetch_json_gz(`${DATA_DIR}/search_members.json.gz`).then(cols => {
+        // One entry per member. The first one seen for a member is their last congress.
+        const members = new Map();
+        for (let i=0; i<cols.icpsr.length; i++) {
+            const congress = cols.congress[i], chamber = cols.chamber[i];
+            let member = members.get(cols.icpsr[i]);
+            if (!member) {
+                member = { icpsr: cols.icpsr[i], name: cols.bioname[i],
+                           name_lower: cols.bioname[i].toLowerCase(),
+                           party_code: cols.party_code[i], state: cols.state[i],
+                           congress: congress, chamber: chamber,
+                           // chamber -> first and last congress there
+                           served: {} };
+                members.set(member.icpsr, member);
+            }
+            const served = member.served[chamber];
+            if (served) {
+                served.first = congress;
+            } else {
+                member.served[chamber] = { first: congress, last: congress };
+            }
+        }
+        st.member_index = [...members.values()];
+    }).catch(err => {
+        console.log(err);
+        st.member_index = false;
+    }).then(() => {
+        // Fill in the results that were waiting for the index
+        const input = document.getElementById("search-members-input");
+        if (document.activeElement === input && st.chamber) {
+            search_members({ target: input });
+        }
+    });
+}
+
+function load_rollcall_index() {
+    fetch_json_gz(`${DATA_DIR}/search_rollcalls.json.gz`).then(index => {
+        // the lowercased text to search: the same text as rollcall_matches
+        index.hay = index.bill_number.map((bill_number, i) =>
+            (bill_number + index.vote_desc[i] + index.vote_question[i] + index.dtl_desc[i]).toLowerCase());
+        st.rollcall_index = index;
+    }).catch(err => {
+        console.log(err);
+        st.rollcall_index = false;
+    }).then(() => {
+        if (rollcall_query() && st.chamber) {
+            // The results from the other congresses are added below the ones already showing, so
+            // the table stays where it is rather than going back to the top
+            const tbl = document.querySelector("#rollcalls");
+            const scroll_top = tbl.scrollTop;
+            rollcall_table(st.chamber.rollcalls, st.chamber.which, rollcall_query());
+            tbl.scrollTop = scroll_top;
+        }
+    });
+}
+
+// e.g. "80-82nd House, 83-86th Senate, (D-MA)", with the member's last party and state
+function member_served_description(member) {
+    const chambers = Object.entries(member.served).map(([chamber, s]) => {
+        const congresses = s.first === s.last ? ordinal(s.first) : `${s.first}-${ordinal(s.last)}`;
+        return `${congresses} ${chamber_str[chamber]}`;
+    });
+    const party = party_short[member.party_code] ? party_short[member.party_code] + "-" : "";
+    return `${chambers.join(", ")} (${party}${member.state})`;
+}
+
+// Switches to another congress and chamber. target is { rollnum } to show a rollcall, or { icpsr }
+// to show a member in the first rollcall they have a vote for.
+function goto_congress(congress_n, chamber, target) {
+    st.congress_selector.value = congress_n.toString();
+    document.querySelector("#select-chamber").value = chamber === HOUSE ? "House" : "Senate";
+    st.cur_button = null;
+    fetch_congress_run_main(congress_n, chamber, target);
 }
 
 /************************************** Chamber ***************************************************/
@@ -510,9 +612,13 @@ function chamber_mousemove(event) {
 }
 
 function chamber_mousedown(event) {
+    if (event.button !== 0) {
+        // only left clicks
+        return;
+    }
     const popup = document.querySelector("#member-popup");
     const rect = st.chamber_svg.getBoundingClientRect();
-    if (event.target !== popup && st.over_seat && xy_in_rect(event.clientX, event.clientY, rect)) {
+    if (event.target !== popup && st.over_seat) {
         const cls = event.target.getAttribute("class");
         // prevent immediately closing after the click that opens a popup with
         // member_search_result_chosen
@@ -577,7 +683,7 @@ function resize_chamber() {
     fit_rollcall_info();
 }
 
-/******** Member search **********/
+/************************************** Member search *********************************************/
 
 function my_scroll_into_view(el, container)
 {
@@ -590,12 +696,17 @@ function my_scroll_into_view(el, container)
     }
 }
 
+// The results box also holds section headers, so results are indexed among themselves
+function member_result_els(results_box) {
+    return results_box.querySelectorAll(".search-members-result");
+}
+
 function select_member_result(el)
 {
     const results_box = el.parentNode;
     const old_i = results_box.getAttribute("sel-index");
     if (old_i.length !== 0) {
-        old_el = results_box.children[Number(old_i)];
+        const old_el = member_result_els(results_box)[Number(old_i)];
         old_el.style.backgroundColor = "#fff";
     }
     results_box.setAttribute("sel-index", Number(el.getAttribute("i")));
@@ -613,36 +724,114 @@ function member_search_result_chosen(el) {
     results_box.style.visibility = "hidden";
     */
 
+    if (el.hasAttribute("congress")) {
+        // a result from another congress or chamber
+        goto_congress(Number(el.getAttribute("congress")), Number(el.getAttribute("chamber")),
+                      { icpsr: Number(el.getAttribute("icpsr")) });
+        return;
+    }
+    if (el.hasAttribute("first-vote")) {
+        // a member of this chamber who is not in the current rollcall
+        st.chamber.rollcall = Number(el.getAttribute("first-vote"));
+        load_rollcall(st.chamber, st.chamber.rollcall);
+        refresh_rollcall_table();
+    }
     show_member_popup(st.chamber.icpsr_to_seat[Number(el.getAttribute("icpsr"))], true);
+}
+
+function add_member_result(results_box, icpsr, html) {
+    const r = document.createElement("div");
+    r.setAttribute("class", "search-members-result");
+    r.setAttribute("icpsr", icpsr);
+    r.setAttribute("i", member_result_els(results_box).length);
+    r.innerHTML = html;
+    r.addEventListener("mouseenter", (e) => select_member_result(e.currentTarget));
+    r.addEventListener("click", (e) => member_search_result_chosen(e.currentTarget));
+    results_box.appendChild(r);
+    return r;
+}
+
+function add_search_section(container, class_name, text) {
+    const el = document.createElement("div");
+    el.className = class_name;
+    el.textContent = text;
+    container.appendChild(el);
+    return el;
+}
+
+// Members from all congresses and chambers, except the ones in shown_icpsrs
+function add_global_member_results(results_box, query, shown_icpsrs) {
+    const index = st.member_index;
+    if (index === false) {
+        return;
+    }
+    const header = add_search_section(results_box, "search-section-header", "All chambers and congresses");
+    if (index === null) {
+        header.textContent += ": loading...";
+        return;
+    }
+    let n = 0;
+    for (const member of index) {
+        if (!member.name_lower.includes(query) || shown_icpsrs.has(member.icpsr)) {
+            continue;
+        }
+        if (n < MAX_GLOBAL_MEMBER_RESULTS) {
+            let description = member_served_description(member);
+            // A member of this chamber who is not in the current rollcall also gets the rollcalls
+            // they are in
+            const here = st.chamber.icpsr_to_member[member.icpsr];
+            const range = here ? member_vote_range(st.chamber, here) : null;
+            if (range) {
+                description += range.first === range.last ? ` (vote ${range.first}`
+                    : ` (votes ${range.first}-${range.last})`;
+            }
+            const r = add_member_result(results_box, member.icpsr, member.name
+                + `<span class='search-member-terms'>${description}</span>`);
+            if (range) {
+                // Choosing the result goes to the first of those rollcalls
+                r.setAttribute("first-vote", range.first);
+            } else {
+                // Choosing the result goes to the member's last congress
+                r.setAttribute("congress", member.congress);
+                r.setAttribute("chamber", member.chamber);
+            }
+        }
+        n++;
+    }
+    if (n === 0) {
+        header.textContent += ": no matches";
+    } else if (n > MAX_GLOBAL_MEMBER_RESULTS) {
+        add_search_section(results_box, "search-more", `${n - MAX_GLOBAL_MEMBER_RESULTS} more...`);
+    }
 }
 
 function search_members(ev)
 {
-    const query = ev.target.value;
+    const query = ev.target.value.toLowerCase();
     const results_box = document.getElementById("search-members-results");
-    let results = [];
     if (query) {
         results_box.innerHTML = "";
-        let i = 0;
+        let header = add_search_section(results_box, "search-section-header", "This chamber");
+        let n_matches = 0;
+        let shown_icpsrs = new Set();
         for(const member of st.chamber.members) {
-            if (member[MEM.bioname].toLowerCase().includes(query.toLowerCase())
+            if (member[MEM.bioname].toLowerCase().includes(query)
                 && st.chamber.icpsr_to_seat[member[MEM.icpsr]]) {
-                const r = document.createElement("div");
-                r.setAttribute("class", "search-members-result");
-                r.setAttribute("icpsr", member[MEM.icpsr]);
-                r.setAttribute("i", i);
-                r.innerHTML = member[MEM.bioname];
-                r.addEventListener("mouseenter", (e) => select_member_result(e.target));
-                r.addEventListener("mousedown", (e) => member_search_result_chosen(e.target));
-                results_box.appendChild(r);
-                i++;
+                add_member_result(results_box, member[MEM.icpsr], member[MEM.bioname]);
+                shown_icpsrs.add(Number(member[MEM.icpsr]));
+                n_matches += 1;
             }
         }
+        if (n_matches === 0)
+            header.textContent += ": no matches";
+        add_global_member_results(results_box, query, shown_icpsrs);
         results_box.style.visibility = "visible";
-        if (results_box.children.length > 0) {
-            results_box.setAttribute("sel-index", "");
-            results_box.setAttribute("sel-icpsr", "");
-            select_member_result(results_box.children[0]);
+        results_box.scrollTop = 0;
+        results_box.setAttribute("sel-index", "");
+        results_box.setAttribute("sel-icpsr", "");
+        const result_els = member_result_els(results_box);
+        if (result_els.length > 0) {
+            select_member_result(result_els[0]);
         }
     } else {
         results_box.style.visibility = "hidden";
@@ -653,23 +842,24 @@ function search_members(ev)
 
 function search_members_input_keydown(ev) {
     const results_box = document.getElementById("search-members-results");
+    const result_els = member_result_els(results_box);
     const sel_i = results_box.getAttribute("sel-index");
     let next_sel_i = -1;
     if (ev.key === "Enter") {
         if (sel_i && sel_i.length > 0) {
-            member_search_result_chosen(results_box.children[Number(sel_i)]);
+            member_search_result_chosen(result_els[Number(sel_i)]);
         }
     } else if (ev.key == "ArrowDown") {
         if (sel_i && sel_i.length > 0) {
-            next_sel_i = Number(sel_i) == results_box.children.length - 1? 0 : Number(sel_i) + 1;
+            next_sel_i = Number(sel_i) == result_els.length - 1? 0 : Number(sel_i) + 1;
         }
     } else if (ev.key == "ArrowUp") {
         if (sel_i && sel_i.length > 0) {
-            next_sel_i = Number(sel_i) == 0 ? results_box.children.length - 1: Number(sel_i) - 1;
+            next_sel_i = Number(sel_i) == 0 ? result_els.length - 1: Number(sel_i) - 1;
         }
     }
     if (next_sel_i >= 0) {
-        select_member_result(results_box.children[next_sel_i]);
+        select_member_result(result_els[next_sel_i]);
         ev.preventDefault();
     }
 }
@@ -684,7 +874,8 @@ function rollcall_matches(row, query) {
     return search_text.toLowerCase().includes(query.toLowerCase());
 }
 
-function rollcall_list_entry_content(row) {
+// label: optional extra line above the vote number
+function rollcall_list_entry_content(row, label) {
     const trimmed_billnum = row[RC.bill_number].trim();
     const rc_date = row[RC.date];
     const trimmed_desc = row[RC.vote_desc].trim();
@@ -693,6 +884,7 @@ function rollcall_list_entry_content(row) {
     const result_str = row[RC.vote_result] ? `: <span style='font-style: normal;'<span>${row[RC.vote_result]}</span>` : "";
 
     return "<div style='flex: 0 0 auto; margin-right: 5px; display: flex; flex-direction: column; justify-content: center'>"
+        + (label ? `<div style='color: black;'>${label}</div>` : "")
         + `<div> ${row[RC.rollnumber].toString()}`
         + (trimmed_billnum ?  ". <span style='color: black;'>" + trimmed_billnum + " </span></div>" : "</div>")
         + `<div style='color: #666;grid-column: 1;grid-row: 2;'>${rc_date}</div>`
@@ -702,14 +894,64 @@ function rollcall_list_entry_content(row) {
         + "</div>";
 }
 
+// Rollcalls from all the other congresses and chambers
+function add_global_rollcall_results(tbl, query) {
+    const index = st.rollcall_index;
+    if (index === false) {
+        return;
+    }
+    const header = add_search_section(tbl, "search-section-header", "All chambers and congresses");
+    if (index === null) {
+        header.textContent += ": loading...";
+        return;
+    }
+    const q = query.toLowerCase();
+    let n = 0;
+    for (let i=0; i<index.hay.length; i++) {
+        const congress = index.congress[i], chamber = index.chamber[i];
+        if ((congress === st.congress_n && chamber === st.chamber.which) || !index.hay[i].includes(q)) {
+            continue;
+        }
+        if (n < MAX_GLOBAL_ROLLCALL_RESULTS) {
+            // as a rollcall row
+            let row = [];
+            for (const col of ["rollnumber", "date", "vote_result", "bill_number", "vote_question",
+                               "vote_desc", "dtl_desc"]) {
+                row[RC[col]] = index[col][i];
+            }
+            let button = tbl.appendChild(document.createElement("div"));
+            button.className = "vote-button";
+            button.setAttribute("vote-number", index.rollnumber[i]);
+            button.setAttribute("congress", congress);
+            button.setAttribute("chamber", chamber);
+            button.innerHTML = rollcall_list_entry_content(row,
+                `${ordinal(congress)} ${chamber_str[chamber]}`);
+        }
+        n++;
+    }
+    if (n === 0) {
+        header.textContent += ": no matches";
+    } else if (n > MAX_GLOBAL_ROLLCALL_RESULTS) {
+        add_search_section(tbl, "search-more", `${n - MAX_GLOBAL_ROLLCALL_RESULTS} more...`);
+    }
+}
+
 function rollcall_table(rollcalls, which_chamber, query) {
     const chamber_str = which_chamber === HOUSE ? "House" : "Senate";
     const tbl = document.querySelector("#rollcalls");
     tbl.addEventListener("click", rollcall_table_clicked);
     tbl.innerHTML = "";
+    st.cur_button = null;
+    let header = null;
+    let n_matches = 0;
+    if (query) {
+        // only a search has sections
+        header = add_search_section(tbl, "search-section-header", "This chamber");
+    }
     for (let i=0; i<rollcalls.length; i++) {
         let row = rollcalls[i];
         if (row[RC.chamber]===chamber_str && rollcall_matches(row, query)) {
+            n_matches += 1;
             // let tr = tbl.appendChild(document.createElement("tr"));
             // var td = tr.appendChild(document.createElement("td"));
             let button = tbl.appendChild(document.createElement("div"));
@@ -717,7 +959,43 @@ function rollcall_table(rollcalls, which_chamber, query) {
             button.className = "vote-button";
             button.setAttribute("vote-number", row[RC.rollnumber].toString());
             button.innerHTML = rollcall_list_entry_content(row);
+            // Highlight the rollcall in the chamber
+            if (Number(row[RC.rollnumber]) === st.chamber.rollcall) {
+                st.cur_button = button;
+                expand_button(button, st.chamber.rollcall);
+            }
         }
+    }
+    if (query) {
+        if (n_matches === 0)
+            header.textContent += ": no matches";
+        add_global_rollcall_results(tbl, query);
+    }
+}
+
+function rollcall_query() {
+    return st.rollcall_search ? document.getElementById("search-rollcalls-input").value : "";
+}
+
+// Rebuilds the table for the current query. Search results start from the top; the list of all the
+// rollcalls has the loaded rollcall in view.
+function refresh_rollcall_table() {
+    const query = rollcall_query();
+    const tbl = document.querySelector("#rollcalls");
+    rollcall_table(st.chamber.rollcalls, st.chamber.which, query);
+    if (query) {
+        tbl.scrollTop = 0;
+    } else if (st.cur_button) {
+        my_scroll_into_view(st.cur_button, tbl);
+    }
+}
+
+function set_rollcall_search_mode(on) {
+    const old_query = rollcall_query();
+    st.rollcall_search = on;
+    // Skip rebuilding if mode hasn't change or query is empty.
+    if (st.chamber && rollcall_query() !== old_query) {
+        refresh_rollcall_table();
     }
 }
 
@@ -739,7 +1017,7 @@ function expand_button(button, vote_n) {
     voteview.appendChild(voteview_link);
     const vote_code = "R"
                       + (st.chamber.which===HOUSE ? "H"  : "S")
-                      + ("00" + st.congress_selector.value).slice(-3)
+                      + ("00" + st.congress_n).slice(-3)
                       + ("000" + row[2]).slice(-4);
     const url = "https://voteview.com/rollcall/" + vote_code;
     voteview_link.setAttribute("href", url);
@@ -777,8 +1055,39 @@ function rollcall_clicked(button) {
 
 function rollcall_table_clicked(event) {
     const button = event.target.closest(".vote-button");
-    if (button)
+    if (!button) {
+        return;
+    }
+    // Choosing a search result leaves search mode. The mode is turned off directly so that the
+    // blur doesn't rebuild the table before the choice is loaded.
+    const was_search = Boolean(rollcall_query());
+    if (was_search) {
+        st.rollcall_search = false;
+        document.getElementById("search-rollcalls-input").blur();
+    }
+    const vote_n = Number(button.getAttribute("vote-number"));
+    if (button.hasAttribute("congress")) {
+        // a result from another congress or chamber
+        goto_congress(Number(button.getAttribute("congress")), Number(button.getAttribute("chamber")),
+                      { rollnum: vote_n });
+    } else if (was_search) {
+        // back to all the rollcalls, at the chosen one
+        if (st.chamber.rollcall !== vote_n) {
+            st.chamber.rollcall = vote_n;
+            load_rollcall(st.chamber, vote_n);
+        }
+        refresh_rollcall_table();
+    } else {
         rollcall_clicked(button);
+    }
+}
+
+// Keeps the focus in the search box when the search results are pressed. Otherwise the blur would
+// replace them with all the rollcalls before a click arrives.
+function rollcall_table_mousedown(ev) {
+    if (rollcall_query()) {
+        ev.preventDefault();
+    }
 }
 
 /************************************** Selections/main *******************************************/
@@ -797,11 +1106,9 @@ function setup_congress_selector(initial_congress_n) {
     for (let i=1; i<n_congresses+1; i++) {
         const c = document.createElement("option");
         c.setAttribute("value", i.toString());
-        const normal_endings = [ "th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"];
-        const ordinal = i.toString() + (((i%100) >= 10 && (i%100) < 20 ) ? "th" : normal_endings[i % 10]);
         const start_year = 1789 + 2*(i-1);
         const end_year = start_year + 2;
-        c.innerHTML = ordinal + " Congress (" + start_year.toString() + "-" + end_year.toString() + ")";
+        c.innerHTML = ordinal(i) + " Congress ("+ start_year.toString() + "-" + end_year.toString() + ")";
         selector.appendChild(c);
     }
     st.congress_selector = selector;
@@ -811,12 +1118,21 @@ function setup_congress_selector(initial_congress_n) {
 
 function search_rollcalls(ev)
 {
-    const query = ev.target.value;
-    rollcall_table(st.chamber.rollcalls, st.chamber.which, query);
+    // typing implies the focus
+    st.rollcall_search = true;
+    refresh_rollcall_table();
+}
+
+// Keeps the focus in the search box when the results are pressed, with any button. Otherwise the
+// blur would hide them before a click arrives.
+function search_members_results_mousedown(ev) {
+    ev.preventDefault();
 }
 
 function setup_search_bars()
 {
+    document.getElementById("search-members-results")
+        .addEventListener("mousedown", search_members_results_mousedown);
     const search_members_input = document.getElementById("search-members-input");
     search_members_input.addEventListener("input", search_members);
     search_members_input.addEventListener("focus", search_members);
@@ -828,10 +1144,26 @@ function setup_search_bars()
 
     const search_rollcalls_input = document.getElementById("search-rollcalls-input");
     search_rollcalls_input.addEventListener("input", search_rollcalls);
+    search_rollcalls_input.addEventListener("focus", (ev) => set_rollcall_search_mode(true));
+    search_rollcalls_input.addEventListener("blur", (ev) => set_rollcall_search_mode(false));
+    document.getElementById("rollcalls").addEventListener("mousedown", rollcall_table_mousedown);
 }
 
+// The first and last rollcalls the member has a row in the vote data for, or null if there are none
+function member_vote_range(chamber, member) {
+    const col = Number(member[MEM.chamber_col_key]);
+    let first = 0, last = 0;
+    for (let i=0; i<chamber.rollcalls.length; i++) {
+        if (chamber.votes[i*chamber.n_members + col]) {
+            first = first ? first : i + 1;
+            last = i + 1;
+        }
+    }
+    return first ? { first: first, last: last } : null;
+}
 
-function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chamber) {
+// target: optional rollcall or member to show, see goto_congress
+function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chamber, target) {
     if (st.over_seat) {
         close_popup();
     }
@@ -846,25 +1178,35 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     st.chamber_svg = document.querySelector("#chamber");
     st.chamber = init_chamber(chamber, st.rollcalls, st.votes, st.members);
 
-    // xx load current search-box query?
-    rollcall_table(st.chamber.rollcalls, st.chamber.which, "");
+    let target_member = null;
+    if (target && target.rollnum) {
+        st.chamber.rollcall = target.rollnum;
+    } else if (target && target.icpsr) {
+        target_member = st.members.find(mem => Number(mem[MEM.icpsr]) === target.icpsr);
+        const range = target_member ? member_vote_range(st.chamber, target_member) : null;
+        if (range) {
+            st.chamber.rollcall = range.first;
+        }
+    }
+
+    // The list keeps the search if the search box has the focus, and highlights the loaded rollcall
+    refresh_rollcall_table();
 
     const select_chamber = document.querySelector("#select-chamber");
     select_chamber.addEventListener("change", congress_or_chamber_selected);
 
     load_rollcall(st.chamber, st.chamber.rollcall);
 
-    setup_search_bars();
-
     if (!st.congress_selector) { // first run
+        setup_search_bars();
         setup_congress_selector(congress_n);
     }
 
-    // Highlight the initially loaded rollcall (needs st.congress_selector)
-    const button = document.querySelector(`#rollcalls .vote-button[vote-number="${st.chamber.rollcall}"]`);
-    if (button) {
-        st.cur_button = button;
-        expand_button(button, st.chamber.rollcall);
+    if (target_member) {
+        const seat = st.chamber.icpsr_to_seat[target_member[MEM.icpsr]];
+        if (seat) {
+            show_member_popup(seat, true);
+        }
     }
 }
 
@@ -887,7 +1229,7 @@ async function fetch_gz(url) {
     return new Response(stream).arrayBuffer();
 }
 
-function fetch_congress_run_main(congress_n, chamber) {
+function fetch_congress_run_main(congress_n, chamber, target) {
     const chamber_str = chamber == HOUSE ? "H" : "S";
     const prefix = `${DATA_DIR}/${chamber_str}${congress_n}`;
     const utf8 = new TextDecoder();
@@ -895,7 +1237,7 @@ function fetch_congress_run_main(congress_n, chamber) {
     const rollcallsPromise = fetch_gz(`${prefix}_rollcalls.csv.gz`).then(buf => utf8.decode(buf));
     const votesPromise = fetch_gz(`${prefix}_votematrix.gz`);
 
-    Promise.all([membersPromise, rollcallsPromise, votesPromise]).then(values => congress_main(...values, congress_n, chamber));
+    Promise.all([membersPromise, rollcallsPromise, votesPromise]).then(values => congress_main(...values, congress_n, chamber, target));
 }
 
 function handle_resize(event) {
@@ -937,6 +1279,8 @@ function main() {
     window.addEventListener("resize", handle_resize);
 
     fetch_congress_run_main(119, HOUSE);
+    load_member_index();
+    load_rollcall_index();
 }
 
 // do not run when imported from test harness

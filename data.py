@@ -4,6 +4,7 @@ import csv
 import os
 import pdb
 import gzip
+import json
 import glob
 import shutil
 import time
@@ -144,6 +145,7 @@ def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
         writer.writerows(current)
         out.close()
 
+# Useful for analysis, but no longer part of the pipeline.
 def findFL(members_path, votes_path, out_path):
     f_members = open(members_path, "r", newline="", encoding="utf-8")
     f_votes = open(votes_path, "r", newline="", encoding="utf-8")
@@ -248,6 +250,47 @@ def build_vote_matrix(members_path, votes_path, matrix_path):
     with open(matrix_path, mode="wb+") as out:
         out.write(vote_matrix)
 
+def write_json_gz(path, obj):
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    # mtime=0 keeps the output identical between runs
+    compressed = gzip.compress(text.encode("utf-8"), compresslevel=9, mtime=0)
+    with open(path, "wb") as f:
+        f.write(compressed)
+    return len(compressed)
+
+def build_search_index(data_dir, congresses):
+    # Builds the search indices from the split files. Each is a JSON object of columns {
+    # name: [values...], ... }, with one entry per member per congress, or per rollcall, most
+    # recent congress first. chamber is 0 for the House and 1 for the Senate.
+    member_columns = ["congress", "chamber", "icpsr", "bioname", "party_code", "state"]
+    rollcall_columns = ["congress", "chamber", "rollnumber", "date", "vote_result", "bill_number",
+                        "vote_question", "vote_desc", "dtl_desc"]
+    members = []
+    rollcalls = []
+    for i in sorted(congresses, reverse=True):
+        for chamber_i, chamber in enumerate(["H", "S"]):
+            with open(f"{data_dir}/{chamber}{i}_members.csv", "r", newline="", encoding="utf-8") as f:
+                r = csv.reader(f)
+                next(r)
+                for row in r:
+                    party = int(float(row[MEM_party_code])) if row[MEM_party_code] else 0
+                    members.append([i, chamber_i, int(float(row[MEM_icpsr])), row[MEM_bioname],
+                                    party, row[MEM_state_abbrev]])
+            with open(f"{data_dir}/{chamber}{i}_rollcalls.csv", "r", newline="", encoding="utf-8") as f:
+                r = csv.reader(f)
+                next(r)
+                for row in r:
+                    rollcalls.append([i, chamber_i, int(row[RC_rollnumber]), row[RC_date],
+                                      row[RC_vote_result], row[RC_bill_number],
+                                      row[RC_vote_question], row[RC_vote_desc], row[RC_dtl_desc]])
+    # rows to columns
+    members_size = write_json_gz(f"{data_dir}/search_members.json.gz",
+                                 dict(zip(member_columns, zip(*members))))
+    rollcalls_size = write_json_gz(f"{data_dir}/search_rollcalls.json.gz",
+                                   dict(zip(rollcall_columns, zip(*rollcalls))))
+    print(f"Indexed {len(members)} member terms ({members_size/1e6:.2f} MB)"
+          f" and {len(rollcalls)} rollcalls ({rollcalls_size/1e6:.2f} MB)")
+
 def list_sizes(compressed=False):
     members_sum = 0
     rollcalls_sum = 0
@@ -344,10 +387,9 @@ def main():
             split_file_by_congress_and_chamber("raw/HSall_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
             split_file_by_congress_and_chamber("raw/HSall_votes.csv", f"{out}/{{}}{{}}_votes.csv")
     if args.phase == 2 or args.phase == 0:
-        print("Finding first and last votes for members")
-        for i in congresses:
-            findFL(f"{out}/H{i}_members.csv", f"{out}/H{i}_votes.csv", f"{out}/H{i}_members.csv")
-            findFL(f"{out}/S{i}_members.csv", f"{out}/S{i}_votes.csv", f"{out}/S{i}_members.csv")
+        # The indices cover every congress, whatever --congress says
+        print("Building search indices")
+        build_search_index(out, range(1, CURRENT_CONGRESS+1))
     if args.phase == 3 or args.phase == 0:
         print("Building vote matrices")
         for i in congresses:
