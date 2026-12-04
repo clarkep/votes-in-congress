@@ -187,12 +187,63 @@ function ordinal(i) {
 //     congress)
 //   search_rollcalls: congress, chamber, rollnumber, date, vote_result, bill_number, vote_question,
 //     vote_desc, dtl_desc
+//
+// Matching is done by uFuzzy (https://github.com/leeoniya/uFuzzy)
 
 const MAX_GLOBAL_MEMBER_RESULTS = 50;
 const MAX_GLOBAL_ROLLCALL_RESULTS = 100;
 
 async function fetch_json_gz(url) {
     return JSON.parse(new TextDecoder().decode(await fetch_gz(url)));
+}
+
+// Member search may have one typo.
+const member_fuzzy = new uFuzzy({ intraMode: 1 });
+const rollcall_fuzzy = new uFuzzy();
+
+// The indices of the strings in hay that match needle, in the order of hay
+function fuzzy_filter(uf, hay, needle) {
+    // no ranking
+    const [idxs] = uf.search(hay, needle, true, 0);
+    return idxs ? idxs.sort((a, b) => a - b) : [];
+}
+
+// Map: index in hay -> the matched ranges of the string, for fuzzy_highlight. The best matches are
+// first.
+// idxs: optional result of fuzzy_filter, or a part of it, to get only those matches
+function fuzzy_matches(uf, hay, needle, idxs) {
+    idxs = idxs ? idxs : fuzzy_filter(uf, hay, needle);
+    const matches = new Map();
+    if (idxs.length === 0) {
+        return matches;
+    }
+    const [, info, order] = uf.search(hay, needle, true, Infinity, idxs);
+    if (info) {
+        for (const i of order) {
+            matches.set(info.idx[i], info.ranges[i]);
+        }
+    }
+    // uFuzzy gives no ranges for some queries, e.g. with more than 5 terms
+    for (const i of idxs) {
+        if (!matches.has(i)) {
+            matches.set(i, null);
+        }
+    }
+    return matches;
+}
+
+// The html of text with the matched ranges marked. The ranges are [start, end, start, end, ...] in
+// the searched string, which has text at offset.
+function fuzzy_highlight(text, ranges, offset=0) {
+    const within = [];
+    for (let i=0; ranges && i<ranges.length; i+=2) {
+        const start = Math.max(ranges[i] - offset, 0);
+        const end = Math.min(ranges[i+1] - offset, text.length);
+        if (start < end) {
+            within.push(start, end);
+        }
+    }
+    return within.length > 0 ? uFuzzy.highlight(text, within) : text;
 }
 
 function load_member_index() {
@@ -204,7 +255,6 @@ function load_member_index() {
             let member = members.get(cols.icpsr[i]);
             if (!member) {
                 member = { icpsr: cols.icpsr[i], name: cols.bioname[i],
-                           name_lower: cols.bioname[i].toLowerCase(),
                            party_code: cols.party_code[i], state: cols.state[i],
                            congress: congress, chamber: chamber,
                            // chamber -> first and last congress there
@@ -218,7 +268,9 @@ function load_member_index() {
                 member.served[chamber] = { first: congress, last: congress };
             }
         }
-        st.member_index = [...members.values()];
+        st.member_index = { members: [...members.values()] };
+        // the text to search: the names without accents
+        st.member_index.hay = st.member_index.members.map(member => uFuzzy.latinize(member.name));
     }).catch(err => {
         console.log(err);
         st.member_index = false;
@@ -233,9 +285,9 @@ function load_member_index() {
 
 function load_rollcall_index() {
     fetch_json_gz(`${DATA_DIR}/search_rollcalls.json.gz`).then(index => {
-        // the lowercased text to search: the same text as rollcall_matches
+        // the text to search: the same text as rollcall_search_text
         index.hay = index.bill_number.map((bill_number, i) =>
-            (bill_number + index.vote_desc[i] + index.vote_question[i] + index.dtl_desc[i]).toLowerCase());
+            RC_SEARCH_COLS.map(col => index[col][i].trim()).join(" "));
         st.rollcall_index = index;
     }).catch(err => {
         console.log(err);
@@ -457,7 +509,8 @@ function update_chamber_rollcall_info(row) {
     const rc_date = `${months[month-1]} ${day}, ${year}`;
     const trimmed_desc = row[RC.vote_desc].trim();
     const trimmed_dtl = row[RC.dtl_desc].trim();
-    const details = trimmed_desc ? trimmed_desc : (trimmed_dtl ? trimmed_dtl : "");
+    // some rollcalls have both descriptions
+    const details = [trimmed_desc, trimmed_dtl].filter(Boolean).join(" ");
 
     box.innerHTML = `<div style='color: #000; flex: 0 0 auto; margin-right: 25px;'>${rc_date} </div><div style='min-width: 0; margin-left: auto;'><div class='rc-desc'><span style='font-weight: 600;'>Vote ${row[RC.rollnumber]}. </span>`
         + (trimmed_billnum ?  `<span style='font-weight: normal;'>${trimmed_billnum} </span>` : "")
@@ -539,13 +592,8 @@ function object_sum(obj) {
 }
 
 function load_rollcall(chamber, rollnum) {
-    /*
-       The chamber is rebuilt for every rollcall from the members who have a row
-       in the vote data for it, whatever the row says. Nobody is assumed to be in
-       office between their rows, so a seat does not stay in the same place from
-       one rollcall to the next, and a member with no row (the Speaker, usually)
-       is not shown at all.
-    */
+    // The chamber is rebuilt for every rollcall from the members who have a row
+    // in the vote data for it. Nobody is assumed to be in office between their rows.
     if (st.over_seat) {
         close_popup();
     }
@@ -771,8 +819,9 @@ function add_global_member_results(results_box, query, shown_icpsrs) {
         return;
     }
     let n = 0;
-    for (const member of index) {
-        if (!member.name_lower.includes(query) || shown_icpsrs.has(member.icpsr)) {
+    for (const [i, ranges] of fuzzy_matches(member_fuzzy, index.hay, query)) {
+        const member = index.members[i];
+        if (shown_icpsrs.has(member.icpsr)) {
             continue;
         }
         if (n < MAX_GLOBAL_MEMBER_RESULTS) {
@@ -785,7 +834,8 @@ function add_global_member_results(results_box, query, shown_icpsrs) {
                 description += range.first === range.last ? ` (vote ${range.first}`
                     : ` (votes ${range.first}-${range.last})`;
             }
-            const r = add_member_result(results_box, member.icpsr, member.name
+            const r = add_member_result(results_box, member.icpsr,
+                fuzzy_highlight(member.name, ranges)
                 + `<span class='search-member-terms'>${description}</span>`);
             if (range) {
                 // Choosing the result goes to the first of those rollcalls
@@ -807,20 +857,23 @@ function add_global_member_results(results_box, query, shown_icpsrs) {
 
 function search_members(ev)
 {
-    const query = ev.target.value.toLowerCase();
+    // names are searched without their accents
+    const query = uFuzzy.latinize(ev.target.value);
     const results_box = document.getElementById("search-members-results");
     if (query) {
         results_box.innerHTML = "";
         let header = add_search_section(results_box, "search-section-header", "This chamber");
         let n_matches = 0;
         let shown_icpsrs = new Set();
-        for(const member of st.chamber.members) {
-            if (member[MEM.bioname].toLowerCase().includes(query)
-                && st.chamber.icpsr_to_seat[member[MEM.icpsr]]) {
-                add_member_result(results_box, member[MEM.icpsr], member[MEM.bioname]);
-                shown_icpsrs.add(Number(member[MEM.icpsr]));
-                n_matches += 1;
-            }
+        // the members in the current rollcall, best match first
+        const seated = st.chamber.members.filter(member => st.chamber.icpsr_to_seat[member[MEM.icpsr]]);
+        const hay = seated.map(member => uFuzzy.latinize(member[MEM.bioname]));
+        for (const [i, ranges] of fuzzy_matches(member_fuzzy, hay, query)) {
+            const member = seated[i];
+            add_member_result(results_box, member[MEM.icpsr],
+                              fuzzy_highlight(member[MEM.bioname], ranges));
+            shown_icpsrs.add(Number(member[MEM.icpsr]));
+            n_matches += 1;
         }
         if (n_matches === 0)
             header.textContent += ": no matches";
@@ -866,31 +919,39 @@ function search_members_input_keydown(ev) {
 
 /************************************** Rollcall table ********************************************/
 
-function rollcall_matches(row, query) {
-    if (!query) {
-        return true;
-    }
-    const search_text = row[RC.bill_number] + row[RC.vote_desc] + row[RC.vote_question] + row[RC.dtl_desc];
-    return search_text.toLowerCase().includes(query.toLowerCase());
+// The parts of a rollcall that are searched, in the order they are in the searched text
+const RC_SEARCH_COLS = ["bill_number", "vote_desc", "vote_question", "dtl_desc"];
+
+function rollcall_search_text(row) {
+    return RC_SEARCH_COLS.map(col => row[RC[col]].trim()).join(" ");
 }
 
 // label: optional extra line above the vote number
-function rollcall_list_entry_content(row, label) {
-    const trimmed_billnum = row[RC.bill_number].trim();
+// ranges: optional matched ranges of rollcall_search_text(row) to mark, see fuzzy_matches
+function rollcall_list_entry_content(row, label, ranges) {
+    // each searched part, with its matches marked
+    const marked = {};
+    let offset = 0;
+    for (const col of RC_SEARCH_COLS) {
+        const text = row[RC[col]].trim();
+        marked[col] = fuzzy_highlight(text, ranges, offset);
+        offset += text.length + 1;
+    }
+    const trimmed_billnum = marked.bill_number;
     const rc_date = row[RC.date];
-    const trimmed_desc = row[RC.vote_desc].trim();
-    const trimmed_dtl = row[RC.dtl_desc].trim();
-    const details = trimmed_desc ? trimmed_desc : (trimmed_dtl ? trimmed_dtl : "");
+    // some rollcalls have both descriptions: each gets its own line
+    const details = [marked.vote_desc, marked.dtl_desc].filter(Boolean)
+        .map(desc => `<div>${desc}</div>`).join("");
     const result_str = row[RC.vote_result] ? `: <span style='font-style: normal;'<span>${row[RC.vote_result]}</span>` : "";
 
     return "<div style='flex: 0 0 auto; margin-right: 5px; display: flex; flex-direction: column; justify-content: center'>"
-        + (label ? `<div style='color: black;'>${label}</div>` : "")
+        + (label ? `<div style='color: black;'>${label}:</div>` : "")
         + `<div> ${row[RC.rollnumber].toString()}`
         + (trimmed_billnum ?  ". <span style='color: black;'>" + trimmed_billnum + " </span></div>" : "</div>")
         + `<div style='color: #666;grid-column: 1;grid-row: 2;'>${rc_date}</div>`
         + "</div><div class='rc-info' style='flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; align-items: center;'>"
-        + `<div>${details}</div>`
-        + `<div style='color: #666666;'>${row[RC.vote_question]}${result_str}</div>`
+        + details
+        + `<div style='color: #666666;'>${marked.vote_question}${result_str}</div>`
         + "</div>";
 }
 
@@ -905,29 +966,27 @@ function add_global_rollcall_results(tbl, query) {
         header.textContent += ": loading...";
         return;
     }
-    const q = query.toLowerCase();
-    let n = 0;
-    for (let i=0; i<index.hay.length; i++) {
+    // Most recent first. Only the ones shown need their matched ranges.
+    const idxs = fuzzy_filter(rollcall_fuzzy, index.hay, query).filter(i =>
+        !(index.congress[i] === st.congress_n && index.chamber[i] === st.chamber.which));
+    const shown = idxs.slice(0, MAX_GLOBAL_ROLLCALL_RESULTS);
+    const matches = fuzzy_matches(rollcall_fuzzy, index.hay, query, shown);
+    const n = idxs.length;
+    for (const i of shown) {
         const congress = index.congress[i], chamber = index.chamber[i];
-        if ((congress === st.congress_n && chamber === st.chamber.which) || !index.hay[i].includes(q)) {
-            continue;
+        // as a rollcall row
+        let row = [];
+        for (const col of ["rollnumber", "date", "vote_result", "bill_number", "vote_question",
+                           "vote_desc", "dtl_desc"]) {
+            row[RC[col]] = index[col][i];
         }
-        if (n < MAX_GLOBAL_ROLLCALL_RESULTS) {
-            // as a rollcall row
-            let row = [];
-            for (const col of ["rollnumber", "date", "vote_result", "bill_number", "vote_question",
-                               "vote_desc", "dtl_desc"]) {
-                row[RC[col]] = index[col][i];
-            }
-            let button = tbl.appendChild(document.createElement("div"));
-            button.className = "vote-button";
-            button.setAttribute("vote-number", index.rollnumber[i]);
-            button.setAttribute("congress", congress);
-            button.setAttribute("chamber", chamber);
-            button.innerHTML = rollcall_list_entry_content(row,
-                `${ordinal(congress)} ${chamber_str[chamber]}`);
-        }
-        n++;
+        let button = tbl.appendChild(document.createElement("div"));
+        button.className = "vote-button";
+        button.setAttribute("vote-number", index.rollnumber[i]);
+        button.setAttribute("congress", congress);
+        button.setAttribute("chamber", chamber);
+        button.innerHTML = rollcall_list_entry_content(row,
+            `${ordinal(congress)} ${chamber_str[chamber]}`, matches.get(i));
     }
     if (n === 0) {
         header.textContent += ": no matches";
@@ -944,13 +1003,20 @@ function rollcall_table(rollcalls, which_chamber, query) {
     st.cur_button = null;
     let header = null;
     let n_matches = 0;
+    // for a search: row index -> matched ranges
+    let matches = null;
     if (query) {
         // only a search has sections
         header = add_search_section(tbl, "search-section-header", "This chamber");
+        if (!st.chamber.rollcall_hay) {
+            st.chamber.rollcall_hay = rollcalls.map(rollcall_search_text);
+        }
+        matches = fuzzy_matches(rollcall_fuzzy, st.chamber.rollcall_hay, query);
     }
+    // in rollcall order, whatever the search
     for (let i=0; i<rollcalls.length; i++) {
         let row = rollcalls[i];
-        if (row[RC.chamber]===chamber_str && rollcall_matches(row, query)) {
+        if (row[RC.chamber]===chamber_str && (!matches || matches.has(i))) {
             n_matches += 1;
             // let tr = tbl.appendChild(document.createElement("tr"));
             // var td = tr.appendChild(document.createElement("td"));
@@ -958,7 +1024,7 @@ function rollcall_table(rollcalls, which_chamber, query) {
             button.style.width = "100%";
             button.className = "vote-button";
             button.setAttribute("vote-number", row[RC.rollnumber].toString());
-            button.innerHTML = rollcall_list_entry_content(row);
+            button.innerHTML = rollcall_list_entry_content(row, null, matches && matches.get(i));
             // Highlight the rollcall in the chamber
             if (Number(row[RC.rollnumber]) === st.chamber.rollcall) {
                 st.cur_button = button;
