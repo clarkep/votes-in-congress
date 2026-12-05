@@ -15,6 +15,10 @@ var st = {
     rollcall_index: null,
     // The rollcall table shows the search results only while the rollcall search box has the focus
     rollcall_search: false,
+    // Search boxes: how many times "more..." was pressed in the active search. Todo: encapsulate
+    // this.
+    member_more: 0,
+    rollcall_more: 0,
 };
 
 const HOUSE = 0;
@@ -294,12 +298,8 @@ function load_rollcall_index() {
         st.rollcall_index = false;
     }).then(() => {
         if (rollcall_query() && st.chamber) {
-            // The results from the other congresses are added below the ones already showing, so
-            // the table stays where it is rather than going back to the top
-            const tbl = document.querySelector("#rollcalls");
-            const scroll_top = tbl.scrollTop;
-            rollcall_table(st.chamber.rollcalls, st.chamber.which, rollcall_query());
-            tbl.scrollTop = scroll_top;
+            // the results from the other congresses are added below the ones already showing
+            extend_rollcall_table();
         }
     });
 }
@@ -310,8 +310,13 @@ function member_served_description(member) {
         const congresses = s.first === s.last ? ordinal(s.first) : `${s.first}-${ordinal(s.last)}`;
         return `${congresses} ${chamber_str[chamber]}`;
     });
-    const party = party_short[member.party_code] ? party_short[member.party_code] + "-" : "";
-    return `${chambers.join(", ")} (${party}${member.state})`;
+    return `${chambers.join(", ")} ${party_and_state(member.party_code, member.state)}`;
+}
+
+// e.g. "(D-MA)", or "(MA)" for a party without a short name
+function party_and_state(party_code, state) {
+    const party = party_short[party_code] ? party_short[party_code] + "-" : "";
+    return `(${party}${state})`;
 }
 
 // Switches to another congress and chamber. target is { rollnum } to show a rollcall, or { icpsr }
@@ -749,14 +754,20 @@ function member_result_els(results_box) {
     return results_box.querySelectorAll(".search-members-result");
 }
 
-function select_member_result(el)
-{
-    const results_box = el.parentNode;
+function unselect_member_result(results_box) {
     const old_i = results_box.getAttribute("sel-index");
-    if (old_i.length !== 0) {
+    if (old_i) {
         const old_el = member_result_els(results_box)[Number(old_i)];
         old_el.style.backgroundColor = "#fff";
     }
+    results_box.setAttribute("sel-index", "");
+    results_box.setAttribute("sel-icpsr", "");
+}
+
+function select_member_result(el)
+{
+    const results_box = el.parentNode;
+    unselect_member_result(results_box);
     results_box.setAttribute("sel-index", Number(el.getAttribute("i")));
     results_box.setAttribute("sel-icpsr", Number(el.getAttribute("icpsr")));
     el.style.backgroundColor = "#ddd";
@@ -799,6 +810,29 @@ function add_member_result(results_box, icpsr, html) {
     return r;
 }
 
+// A section header or "more..." in the member results. Nothing is selected while the mouse is over
+// one, rather than the last result it was over.
+function add_member_section(results_box, class_name, text) {
+    const el = add_search_section(results_box, class_name, text);
+    el.addEventListener("mouseenter", (e) => unselect_member_result(e.currentTarget.parentNode));
+    return el;
+}
+
+// Shows the next results from the other congresses, without moving the list
+function show_more_member_results() {
+    const results_box = document.getElementById("search-members-results");
+    const scroll_top = results_box.scrollTop;
+    const n_before = member_result_els(results_box).length;
+    st.member_more += 1;
+    search_members({ target: document.getElementById("search-members-input") });
+    // the first new result is where "more..." was, under the mouse
+    const result_els = member_result_els(results_box);
+    if (result_els.length > n_before) {
+        select_member_result(result_els[n_before]);
+    }
+    results_box.scrollTop = scroll_top;
+}
+
 function add_search_section(container, class_name, text) {
     const el = document.createElement("div");
     el.className = class_name;
@@ -813,18 +847,19 @@ function add_global_member_results(results_box, query, shown_icpsrs) {
     if (index === false) {
         return;
     }
-    const header = add_search_section(results_box, "search-section-header", "All chambers and congresses");
+    const header = add_member_section(results_box, "search-section-header", "All chambers and congresses");
     if (index === null) {
         header.textContent += ": loading...";
         return;
     }
+    const limit = MAX_GLOBAL_MEMBER_RESULTS * (1 + st.member_more);
     let n = 0;
     for (const [i, ranges] of fuzzy_matches(member_fuzzy, index.hay, query)) {
         const member = index.members[i];
         if (shown_icpsrs.has(member.icpsr)) {
             continue;
         }
-        if (n < MAX_GLOBAL_MEMBER_RESULTS) {
+        if (n < limit) {
             let description = member_served_description(member);
             // A member of this chamber who is not in the current rollcall also gets the rollcalls
             // they are in
@@ -850,8 +885,9 @@ function add_global_member_results(results_box, query, shown_icpsrs) {
     }
     if (n === 0) {
         header.textContent += ": no matches";
-    } else if (n > MAX_GLOBAL_MEMBER_RESULTS) {
-        add_search_section(results_box, "search-more", `${n - MAX_GLOBAL_MEMBER_RESULTS} more...`);
+    } else if (n > limit) {
+        add_member_section(results_box, "search-more", `${n - limit} more...`)
+            .addEventListener("click", show_more_member_results);
     }
 }
 
@@ -862,7 +898,7 @@ function search_members(ev)
     const results_box = document.getElementById("search-members-results");
     if (query) {
         results_box.innerHTML = "";
-        let header = add_search_section(results_box, "search-section-header", "This chamber");
+        let header = add_member_section(results_box, "search-section-header", "This chamber");
         let n_matches = 0;
         let shown_icpsrs = new Set();
         // the members in the current rollcall, best match first
@@ -871,7 +907,10 @@ function search_members(ev)
         for (const [i, ranges] of fuzzy_matches(member_fuzzy, hay, query)) {
             const member = seated[i];
             add_member_result(results_box, member[MEM.icpsr],
-                              fuzzy_highlight(member[MEM.bioname], ranges));
+                              fuzzy_highlight(member[MEM.bioname], ranges)
+                              + "<span class='search-member-terms'>"
+                              + party_and_state(member[MEM.party_code], member[MEM.state])
+                              + "</span>");
             shown_icpsrs.add(Number(member[MEM.icpsr]));
             n_matches += 1;
         }
@@ -905,10 +944,15 @@ function search_members_input_keydown(ev) {
     } else if (ev.key == "ArrowDown") {
         if (sel_i && sel_i.length > 0) {
             next_sel_i = Number(sel_i) == result_els.length - 1? 0 : Number(sel_i) + 1;
+        } else {
+            // nothing is selected after the mouse was over a section header
+            next_sel_i = result_els.length > 0 ? 0 : -1;
         }
     } else if (ev.key == "ArrowUp") {
         if (sel_i && sel_i.length > 0) {
             next_sel_i = Number(sel_i) == 0 ? result_els.length - 1: Number(sel_i) - 1;
+        } else {
+            next_sel_i = result_els.length - 1;
         }
     }
     if (next_sel_i >= 0) {
@@ -969,7 +1013,8 @@ function add_global_rollcall_results(tbl, query) {
     // Most recent first. Only the ones shown need their matched ranges.
     const idxs = fuzzy_filter(rollcall_fuzzy, index.hay, query).filter(i =>
         !(index.congress[i] === st.congress_n && index.chamber[i] === st.chamber.which));
-    const shown = idxs.slice(0, MAX_GLOBAL_ROLLCALL_RESULTS);
+    const limit = MAX_GLOBAL_ROLLCALL_RESULTS * (1 + st.rollcall_more);
+    const shown = idxs.slice(0, limit);
     const matches = fuzzy_matches(rollcall_fuzzy, index.hay, query, shown);
     const n = idxs.length;
     for (const i of shown) {
@@ -981,7 +1026,7 @@ function add_global_rollcall_results(tbl, query) {
             row[RC[col]] = index[col][i];
         }
         let button = tbl.appendChild(document.createElement("div"));
-        button.className = "vote-button";
+        button.className = "rollcall-button";
         button.setAttribute("vote-number", index.rollnumber[i]);
         button.setAttribute("congress", congress);
         button.setAttribute("chamber", chamber);
@@ -990,8 +1035,9 @@ function add_global_rollcall_results(tbl, query) {
     }
     if (n === 0) {
         header.textContent += ": no matches";
-    } else if (n > MAX_GLOBAL_ROLLCALL_RESULTS) {
-        add_search_section(tbl, "search-more", `${n - MAX_GLOBAL_ROLLCALL_RESULTS} more...`);
+    } else if (n > limit) {
+        // see rollcall_table_clicked
+        add_search_section(tbl, "search-more", `${n - limit} more...`);
     }
 }
 
@@ -1022,7 +1068,7 @@ function rollcall_table(rollcalls, which_chamber, query) {
             // var td = tr.appendChild(document.createElement("td"));
             let button = tbl.appendChild(document.createElement("div"));
             button.style.width = "100%";
-            button.className = "vote-button";
+            button.className = "rollcall-button";
             button.setAttribute("vote-number", row[RC.rollnumber].toString());
             button.innerHTML = rollcall_list_entry_content(row, null, matches && matches.get(i));
             // Highlight the rollcall in the chamber
@@ -1119,8 +1165,22 @@ function rollcall_clicked(button) {
     expand_button(button, vote_n);
 }
 
+// Rebuilds the table of search results with more of them at the end, without moving it
+function extend_rollcall_table() {
+    const tbl = document.querySelector("#rollcalls");
+    const scroll_top = tbl.scrollTop;
+    rollcall_table(st.chamber.rollcalls, st.chamber.which, rollcall_query());
+    tbl.scrollTop = scroll_top;
+}
+
 function rollcall_table_clicked(event) {
-    const button = event.target.closest(".vote-button");
+    if (event.target.closest(".search-more")) {
+        // the next results from the other congresses
+        st.rollcall_more += 1;
+        extend_rollcall_table();
+        return;
+    }
+    const button = event.target.closest(".rollcall-button");
     if (!button) {
         return;
     }
@@ -1186,6 +1246,7 @@ function search_rollcalls(ev)
 {
     // typing implies the focus
     st.rollcall_search = true;
+    st.rollcall_more = 0;
     refresh_rollcall_table();
 }
 
@@ -1200,7 +1261,11 @@ function setup_search_bars()
     document.getElementById("search-members-results")
         .addEventListener("mousedown", search_members_results_mousedown);
     const search_members_input = document.getElementById("search-members-input");
-    search_members_input.addEventListener("input", search_members);
+    search_members_input.addEventListener("input", (ev) => {
+        // a new query
+        st.member_more = 0;
+        search_members(ev);
+    });
     search_members_input.addEventListener("focus", search_members);
     search_members_input.addEventListener("blur", (event)=>{
         const results_box = document.getElementById("search-members-results");

@@ -127,14 +127,13 @@ header {
 {
   position: absolute;
   width: 400px;
-  top: -3px;
+  top: -1px;
   right: -5px;
   background: white;
   opacity: 1;
-/*
-  border-radius: 20px;
-  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.15);
-*/
+  /*border-radius: 5px;*/
+  border-radius: 10px;
+  box-shadow: 0 15px 15px rgba(0, 0, 0, 0.15);
 /*  opacity: 0; */
   visibility: hidden;
   max-height: 300px;
@@ -143,18 +142,25 @@ header {
 }
 
 .search-members-result {
-  height: 30px;
+  box-sizing: border-box;
+  padding: 4px 4px;
+  font-family: sans-serif;
+  font-size: 0.8rem;
+  letter-spacing: 1px;
   color: #000;
-  border-top: 1px solid black;
+  border-bottom: 1px solid black;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+#search-members-results > :last-child {
+  border-bottom: 0px;
+}
+
 .search-member-terms {
   margin-left: 8px;
   color: #666;
-  font-size: 0.85rem;
   /* clicks go to the result */
   pointer-events: none;
 }
@@ -166,37 +172,39 @@ header {
   padding: 3px 5px;
   font-family: sans-serif;
   font-size: 0.75rem;
+  font-weight: bold;
   letter-spacing: 1px;
-  color: #333;
-  background-color: #e0e0e0;
-  border-bottom: 1px solid black;
-  user-select: none;
 }
 
 .search-section-header {
+  color: #707070;
+  background-color: #f9f6e5;
+  border-bottom: 1px solid black;
+  user-select: none;
   text-transform: uppercase;
 }
 
 .search-more {
   background-color: #ffffff;
   text-align: center;
+  cursor: pointer;
+  color: black;
+  font-weight: normal;
+  border-bottom: 0;
 }
 
-#search-members-results .search-section-header,
-#search-members-results .search-more {
-  border-top: 1px solid black;
-  border-bottom: 0px;
+.search-more:hover {
+  background-color: #dddddd;
 }
 
-/* the results box has its own border */
-#search-members-results .search-section-header:first-child {
-  border-top: 0px;
+.search-more:active {
+  background-color: #dddddd;
 }
 
 /* The matched parts of a search result */
 mark {
   background-color: inherit;
-  color: #f94600;
+  color: #f95400;
   font-weight: bold;
 }
 
@@ -326,12 +334,12 @@ mark {
   scrollbar-width: 10px;
 }
 
-.vote-button {
+.rollcall-button {
   box-sizing: border-box;
   background-color: #ffffff;
   text-align: center;
   /* extra right padding for scrollbar */
-  padding: 2px 15px 2px 5px;
+  padding: 4px 15px 2px 5px;
   border-bottom: 1px solid black;
   width: 100%;
   /* only the active button is selectable */
@@ -345,10 +353,10 @@ mark {
   flex-direction: row;
 }
 
-.vote-button.active {
+.rollcall-button.active {
   user-select: text;
 /*  border: 2px solid black;*/
-  background-color: #ececec;
+  background-color: #d8d8d8;
   border-left: 1px solid black;
 }
 
@@ -362,12 +370,8 @@ mark {
   color: #000000;
 }
 
-.vote-button:active {
-  background-color: #dddddd;
-}
-
-.vote-button:hover:not(.active) {
-  background-color: #f6f6f6;
+.rollcall-button:hover:not(.active) {
+  background-color: #eeeeee;
 }
 
 #search-rollcalls {
