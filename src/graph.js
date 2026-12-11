@@ -28,23 +28,19 @@ const chamber_str = {
     [SENATE]: "Senate",
 }
 
-const vote_codes = {
-    0: "not_member", // Not a member when vote was taken (no row in the vote data)
-    1: "yea", // Yea
-    2: "skip", // Paired Yea (part of a non-voting pair with an opposing member)
-    3: "skip", // Announced Yea (it was announced that this member would have voted yea if present)
-    4: "skip", // Announced Nay
-    5: "skip", // Paired Nay
-    6: "nay", // Nay
-    7: "skip", // Present (some Congreses)
-    8: "skip", // Present (some Congresses)
-    9: "skip", // Not Voting(Abstention)
+const cast_codes = {
+    0: { name: "Not a Member", action: "not_member" },
+    1: { name: "Yea", action: "yea" },
+    2: { name: "Paired Yea", action: "skip" }, // Part of a non-voting pair with an opposing member
+    3: { name: "Announced Yea", action: "skip" }, // It was announced that this member would have voted yea if present
+    4: { name: "Announced Nay", action: "skip" },
+    5: { name: "Paired Nay", action: "skip" },
+    6: { name: "Nay", action: "nay" },
+    7: { name: "Present", action: "skip" },
+    8: { name: "Present", action: "skip" },
+    9: { name: "Not Voting", action: "skip" }, // Abstention
 };
 
-// party_info (party_colors.js) has the name, short label and yea/nay colors of each party code
-
-// Seat fill for a member of a party voting vote_type ("yea", "nay" or "skip"). A party code that
-// is not in party_info gets the Independent colors.
 function vote_color(vote_type, party_code) {
     if (vote_type === "skip") {
         return "#999999";
@@ -166,7 +162,7 @@ function ordinal(i) {
 
 /************************************** Search index **********************************************/
 
-// The indices are built by build_search_index in data.py. Each is an object of columns
+// Search indices are JSON objects of columns:
 // { name: [values...], ... } with the most recent congress first.
 //   search_members: congress, chamber, icpsr, bioname, party_code, state (one entry per member per
 //     congress)
@@ -192,7 +188,7 @@ function fuzzy_filter(uf, hay, needle) {
     return idxs ? idxs.sort((a, b) => a - b) : [];
 }
 
-// Returns a map: index in hay -> matched ranges of the string, for fuzzy_highlight. The best matches are first.
+// Returns a map: index in hay -> matched ranges, for fuzzy_highlight. The best matches are first.
 // idxs: optional result of fuzzy_filter, or a part of it, to get only those matches
 function fuzzy_matches(uf, hay, needle, idxs) {
     idxs = idxs ? idxs : fuzzy_filter(uf, hay, needle);
@@ -215,7 +211,7 @@ function fuzzy_matches(uf, hay, needle, idxs) {
     return matches;
 }
 
-// Returns the html of 'text' with the matched ranges marked. The ranges are [start, end, start, end, ...] in
+// Returns the html of 'text' with ranges marked. The ranges are [start, end, start, end, ...] in
 // the searched string, starting at 'offset'.
 function fuzzy_highlight(text, ranges, offset=0) {
     const within = [];
@@ -283,7 +279,7 @@ function load_rollcall_index() {
     });
 }
 
-// e.g. "80-82nd House, 83-86th Senate, (D-MA)", with the member's last party and state
+// e.g. "80-82nd House, 83-86th Senate, (D-MA)", with the last party and state
 function member_served_description(member) {
     const chambers = Object.entries(member.served).map(([chamber, s]) => {
         const congresses = s.first === s.last ? ordinal(s.first) : `${s.first}-${ordinal(s.last)}`;
@@ -292,7 +288,7 @@ function member_served_description(member) {
     return `${chambers.join(", ")} ${party_and_state(member.party_code, member.state)}`;
 }
 
-// e.g. "(D-MA)", or "(MA)" for a party without a short name
+// e.g. "(D-MA)"
 function party_and_state(party_code, state) {
     const party = party_info[party_code] ? party_info[party_code].short + "-" : "";
     return `(${party}${state})`;
@@ -464,6 +460,11 @@ function show_member_popup(seat_el, persist) {
     const elem_y = rect.y;
     const no_hit_r = 0;
     const popup = document.querySelector("#member-popup");
+    const icpsr = seat_el.getAttribute("icpsr");
+    const member = st.chamber.icpsr_to_member[icpsr];
+    // The content goes in first: the position depends on the popup's height
+    popup.innerHTML = member_popup_content(member, seat_el.getAttribute("fill"));
+    popup.style.setProperty("--party-color", vote_color("yea", member[MEM.party_code]));
     const parent_rect = popup.parentNode.getBoundingClientRect();
     const parent_x = parent_rect.x;
     const parent_y = parent_rect.y;
@@ -473,8 +474,6 @@ function show_member_popup(seat_el, persist) {
     const off_y = (r - 2) * Math.sin(Math.PI / 3);
     popup.style.left = Math.round(elem_x + r + off_x - parent_x)+"px";
     popup.style.top = Math.round(elem_y + r - off_y - popup.clientHeight-parent_y)+"px";
-    const icpsr = seat_el.getAttribute("icpsr");
-    const member = st.chamber.icpsr_to_member[icpsr];
     if (persist) {
         popup.setAttribute("persist", "true");
         seat_el.setAttribute("stroke", "#0ff");
@@ -483,9 +482,29 @@ function show_member_popup(seat_el, persist) {
         popup.setAttribute("persist", "false");
         seat_el.setAttribute("stroke", "#000");
     }
-    const info = party_info[member[MEM.party_code]];
-    popup.innerHTML = `${member[MEM.bioname]}<br>${info ? info.name + ", " : ""}${member[MEM.state]}`;
     st.over_seat = seat_el;
+}
+
+// e.g. "AL-3", or just the state for senators, delegates and at-large seats
+function member_constituency(member) {
+    const district = Number(member[MEM.district_code]);
+    const numbered = member[MEM.chamber] === "House" && district >= 1 && district < 98;
+    return numbered ? `${member[MEM.state]}-${district}` : member[MEM.state];
+}
+
+function member_popup_content(member, seat_fill) {
+    const party_code = member[MEM.party_code];
+    const info = party_info[party_code];
+    let party = "";
+    if (info) {
+        party = `${info.name}<span class="mp-sep"> · </span>`;
+    }
+    const cast_code = st.chamber.votes[(st.chamber.rollcall-1)*st.chamber.n_members + Number(member[MEM.chamber_col_key])];
+    const vote = cast_codes[cast_code].name ? cast_codes[cast_code].name : "Not Voting";
+    return `<div class="mp-name">${member[MEM.bioname]}</div>`
+        + `<div class="mp-party">${party}${member_constituency(member)}</div>`
+        + `<div class="mp-vote">${vote}`
+        + `</div>`;
 }
 
 function result_short(result) {
@@ -566,7 +585,7 @@ function update_label(rollcall, vote_cmp) {
                     const badge_color = badge_text_color(color);
                     // const border = badge_color === "black" ? "border: 1px solid #404040;" : "";
                     const border = "border: 1px solid #202020;"
-                    parts.push(`<span style="background-color:${color};color:${badge_color};border-radius:4px;${border}padding:0 5px" title="${info.name}">${info.short}: ${e[1]}</span>`);
+                    parts.push(`<span style="background-color:${color};color:${badge_color};border-radius:4px;${border}padding:0 5px" title="${info.name}: ${e[1]}">${info.short}: ${e[1]}</span>`);
                 } else {
                     n_others += e[1];
                 }
@@ -575,7 +594,7 @@ function update_label(rollcall, vote_cmp) {
                 const color = vote_color(vote_types[i], 328);
                 const badge_color = badge_text_color(color);
                 const border = "border: 1px solid #202020;"
-                parts.push(`<span style="background-color:${color};color:${badge_color};border-radius:4px;${border}padding:0 5px" title="Other">O: ${n_others}</span>`);
+                parts.push(`<span style="background-color:${color};color:${badge_color};border-radius:4px;${border}padding:0 5px" title="Other: ${n_others}">O: ${n_others}</span>`);
             }
             text =  "(" + parts.join(", ") + ")";
         } else {
@@ -592,7 +611,7 @@ function update_label(rollcall, vote_cmp) {
 
     const n_not_voting = Object.entries(vote_cmp.skip).reduce((acc, e)=>acc+Number(e[1]), 0);
     const not_voting_label = document.querySelector("#not-voting-label");
-    not_voting_label.innerHTML = `<span style="background-color:#999999;color:black;border-radius:4px;border: 1px solid #202020;padding:0 5px">Not Voting: ${n_not_voting}</span>`;
+    not_voting_label.innerHTML = `<span style="background-color:#999999;color:black;border-radius:4px;border: 1px solid #202020;padding:0 5px;" title="Not Voting: ${n_not_voting}">Not Voting: ${n_not_voting}</span>`;
 
     reposition_label();
 }
@@ -630,7 +649,7 @@ function load_rollcall(chamber, rollnum) {
         const icpsr = member[MEM.icpsr];
         const party_code = member[MEM.party_code];
         const vote = votes[row_start+Number(member[MEM.chamber_col_key])];
-        const vote_code = vote_codes[vote] ? vote_codes[vote] : "skip";
+        const vote_code = cast_codes[vote].action ? cast_codes[vote].action : "skip";
         const fill = vote_color(vote_code, party_code);
         if (vote_cmp[vote_code][party_code]) {
             vote_cmp[vote_code][party_code] += 1;
@@ -665,7 +684,7 @@ function chamber_mousemove(event) {
         if (!(elem == st.over_seat) && popup.getAttribute("persist")!=="true") {
             show_member_popup(elem, false);
         }
-    } else if (elem !== popup) {
+    } else if (!popup.contains(elem)) {
         if (st.over_seat && popup.getAttribute("persist")!=="true") {
             close_popup();
         }
@@ -679,7 +698,7 @@ function chamber_mousedown(event) {
     }
     const popup = document.querySelector("#member-popup");
     const rect = st.chamber_svg.getBoundingClientRect();
-    if (event.target !== popup && st.over_seat) {
+    if (!popup.contains(event.target) && st.over_seat) {
         const cls = event.target.getAttribute("class");
         // prevent immediately closing after the click that opens a popup with
         // member_search_result_chosen
