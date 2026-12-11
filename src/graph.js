@@ -10,6 +10,8 @@ var st = {
     // processed: seats are assigned per rollcall, see load_rollcall
     chamber: null,
     over_seat: null,
+    // pending while the mouse is in the popup's safe zone, see chamber_mousemove
+    safe_zone_timer: null,
     cur_rollcall_button: null,
     // Search indices. null: not loaded (yet), false: failed to load.
     member_index: null,
@@ -442,15 +444,24 @@ function show_member_popup(seat_el, persist) {
     // The content goes in first: the position depends on the popup's height
     popup.innerHTML = member_popup_content(member, seat_el.getAttribute("fill"));
     popup.style.setProperty("--party-color", vote_color("yea", member[MEM.party_code]));
+    const popup_rect = popup.getBoundingClientRect();
     const parent_rect = popup.parentNode.getBoundingClientRect();
     const parent_x = parent_rect.x;
     const parent_y = parent_rect.y;
     popup.style.visibility = "visible";
     const r = (rect.width / 2);
-    const off_x = (r - 2) * Math.cos(Math.PI / 3);
-    const off_y = (r - 2) * Math.sin(Math.PI / 3);
-    popup.style.left = Math.round(elem_x + r + off_x - parent_x)+"px";
-    popup.style.top = Math.round(elem_y + r - off_y - popup.clientHeight-parent_y)+"px";
+    const gap = 12;
+    // Viewport coordinates. Centered above the seat, moved over to stay on screen, and below the
+    // seat if there is no room above.
+    const margin = 4;
+    const max_left = document.documentElement.clientWidth - margin - popup_rect.width;
+    const left = Math.max(margin, Math.min(elem_x + r - popup_rect.width / 2.0, max_left));
+    let top = elem_y - gap - popup.clientHeight;
+    if (top < margin) {
+        top = rect.bottom + gap;
+    }
+    popup.style.left = Math.round(left - parent_x)+"px";
+    popup.style.top = Math.round(top - parent_y)+"px";
     if (persist) {
         popup.setAttribute("persist", "true");
         seat_el.setAttribute("stroke", "#0ff");
@@ -654,18 +665,52 @@ function load_rollcall(chamber, rollnum) {
 // This handles mouse moves for the whole document. That way it can remove the popup when necessary
 // even if the move is outside the chamber rect.
 function chamber_mousemove(event) {
-    const elem = event.target;
+    clearTimeout(st.safe_zone_timer);
+    const x = event.clientX, y = event.clientY;
+    update_hover(event.target, () => {
+        // In the safe zone, drop hover if cursor pauses for 250 ms.
+        const safe_zone_stop_ms = 250;
+        st.safe_zone_timer = setTimeout(
+            () => update_hover(document.elementFromPoint(x, y), null), safe_zone_stop_ms);
+    }, x, y);
+}
+
+// Shows, keeps or closes the hover popup for the element under the mouse. safe_zone_cb, if given,
+// is called instead when the mouse at x, y is in the open popup's safe zone.
+function update_hover(elem, safe_zone_cb, x, y) {
     const popup = document.querySelector("#member-popup");
-    if (elem.tagName === "circle" && elem.getAttribute("class") == "seat") {
-        const elem_r = Number(elem.getAttribute("r"));
-        if (!(elem == st.over_seat) && popup.getAttribute("persist")!=="true") {
-            show_member_popup(elem, false);
-        }
-    } else if (!popup.contains(elem)) {
-        if (st.over_seat && popup.getAttribute("persist")!=="true") {
-            close_popup();
-        }
+    if (!elem || popup.getAttribute("persist") === "true" || elem === st.over_seat
+        || popup.contains(elem)) {
+        return;
     }
+    if (safe_zone_cb && st.over_seat && in_popup_safe_zone(x, y, popup)) {
+        safe_zone_cb();
+        return;
+    }
+    if (elem.tagName === "circle" && elem.getAttribute("class") == "seat") {
+        show_member_popup(elem, false);
+    } else if (st.over_seat) {
+        close_popup();
+    }
+}
+
+// Whether the point (viewport coordinates) is in the triangle between the center of the popup's seat
+// and the edge of the popup that faces it. The mouse can cross it to reach the popup.
+function in_popup_safe_zone(x, y, popup) {
+    const p = popup.getBoundingClientRect();
+    const s = st.over_seat.getBoundingClientRect();
+    const seat_x = s.x + s.width / 2, seat_y = s.y + s.height / 2;
+    const edge_y = p.bottom <= seat_y ? p.bottom : p.top;
+    // 0 at the seat, 1 at the popup
+    const t = (y - seat_y) / (edge_y - seat_y);
+    if (t > 1) {
+        // The popup box, with a pixel to spare, counts as safe zone, otherwise its border can be lost.
+        return x >= p.left - 1 && x <= p.right + 1 && y >= p.top - 1 && y <= p.bottom + 1;
+    }
+    if (!(t >= 0)) {
+        return false;
+    }
+    return x >= seat_x + t*(p.left - seat_x) && x <= seat_x + t*(p.right - seat_x);
 }
 
 function chamber_mousedown(event) {
@@ -790,7 +835,7 @@ function member_search_result_chosen(el) {
     if (el.hasAttribute("congress")) {
         // a result from another congress or chamber
         fetch_congress_run_main(Number(el.getAttribute("congress")), Number(el.getAttribute("chamber")),
-                      { icpsr: Number(el.getAttribute("icpsr")) });
+                                { icpsr: Number(el.getAttribute("icpsr")) });
         return;
     }
     if (el.hasAttribute("first-vote")) {
@@ -1212,7 +1257,7 @@ function rollcall_table_clicked(event) {
     if (button.hasAttribute("congress")) {
         // a result from another congress or chamber
         fetch_congress_run_main(Number(button.getAttribute("congress")), Number(button.getAttribute("chamber")),
-                      { rollnum: vote_n });
+                                { rollnum: vote_n });
     } else if (was_search) {
         // back to all the rollcalls, at the chosen one
         if (st.chamber.rollcall !== vote_n) {
