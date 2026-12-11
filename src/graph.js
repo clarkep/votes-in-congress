@@ -41,35 +41,16 @@ const vote_codes = {
     9: "skip", // Not Voting(Abstention)
 };
 
-const vote_colors = {
-    yea: {
-        100: "#3214fd",
-        200: "#ff0030",
-        328: "#40ff00",
-    },
-    nay: {
-        100: "#d3deff",
-        200: "#ffd8e9",
-        328: "#d3ffde",
+// party_info (party_colors.js) has the name, short label and yea/nay colors of each party code
 
-    },
-    skip: {
-        100: "#999999",
-        200: "#999999",
-        328: "#999999",
-    },
-};
-
-const party_short = {
-    100: "D",
-    200: "R",
-    328: "I",
-};
-
-const party_order_scores = {
-    100: 10,
-    328: 20,
-    200: 30,
+// Seat fill for a member of a party voting vote_type ("yea", "nay" or "skip"). A party code that
+// is not in party_info gets the Independent colors.
+function vote_color(vote_type, party_code) {
+    if (vote_type === "skip") {
+        return "#999999";
+    }
+    const info = party_info[party_code] ? party_info[party_code] : party_info[328];
+    return info[vote_type];
 }
 
 // member columns
@@ -205,15 +186,13 @@ async function fetch_json_gz(url) {
 const member_fuzzy = new uFuzzy({ intraMode: 1 });
 const rollcall_fuzzy = new uFuzzy();
 
-// The indices of the strings in hay that match needle, in the order of hay
 function fuzzy_filter(uf, hay, needle) {
     // no ranking
     const [idxs] = uf.search(hay, needle, true, 0);
     return idxs ? idxs.sort((a, b) => a - b) : [];
 }
 
-// Map: index in hay -> the matched ranges of the string, for fuzzy_highlight. The best matches are
-// first.
+// Returns a map: index in hay -> matched ranges of the string, for fuzzy_highlight. The best matches are first.
 // idxs: optional result of fuzzy_filter, or a part of it, to get only those matches
 function fuzzy_matches(uf, hay, needle, idxs) {
     idxs = idxs ? idxs : fuzzy_filter(uf, hay, needle);
@@ -236,8 +215,8 @@ function fuzzy_matches(uf, hay, needle, idxs) {
     return matches;
 }
 
-// The html of text with the matched ranges marked. The ranges are [start, end, start, end, ...] in
-// the searched string, which has text at offset.
+// Returns the html of 'text' with the matched ranges marked. The ranges are [start, end, start, end, ...] in
+// the searched string, starting at 'offset'.
 function fuzzy_highlight(text, ranges, offset=0) {
     const within = [];
     for (let i=0; ranges && i<ranges.length; i+=2) {
@@ -315,7 +294,7 @@ function member_served_description(member) {
 
 // e.g. "(D-MA)", or "(MA)" for a party without a short name
 function party_and_state(party_code, state) {
-    const party = party_short[party_code] ? party_short[party_code] + "-" : "";
+    const party = party_info[party_code] ? party_info[party_code].short + "-" : "";
     return `(${party}${state})`;
 }
 
@@ -390,10 +369,37 @@ function chamber_seats(which_chamber, how_many) {
     return seats;
 }
 
-function chamber_order_score(mem) {
-    let party_score = party_order_scores[mem[MEM.party_code]];
-    party_score = party_score ? party_score : 0;
-    return party_score + Number(mem[MEM.nominate_dim1]);
+// Average first-dimension NOMINATE score of each party's members, keyed by party code. Members
+// without a score are left out, and a party with no scored members gets 0.
+function party_nominate_means(members) {
+    const sums = {};
+    for (const mem of members) {
+        const party_code = mem[MEM.party_code];
+        if (!sums[party_code]) {
+            sums[party_code] = { total: 0, n: 0 };
+        }
+        if (mem[MEM.nominate_dim1] !== "") {
+            sums[party_code].total += Number(mem[MEM.nominate_dim1]);
+            sums[party_code].n += 1;
+        }
+    }
+    const means = {};
+    for (const [party_code, sum] of Object.entries(sums)) {
+        means[party_code] = sum.n ? sum.total / sum.n : 0;
+    }
+    return means;
+}
+
+// Seating order: parties by descending average NOMINATE score, then members within a party by
+// descending score.
+function compare_seating(chamber, a, b) {
+    const party_a = a[MEM.party_code];
+    const party_b = b[MEM.party_code];
+    if (party_a !== party_b) {
+        const diff = chamber.party_nominate[party_b] - chamber.party_nominate[party_a];
+        return diff ? diff : Number(party_b) - Number(party_a);
+    }
+    return Number(b[MEM.nominate_dim1]) - Number(a[MEM.nominate_dim1]);
 }
 
 function init_chamber(which_chamber, rollcalls, votes, members) {
@@ -402,6 +408,7 @@ function init_chamber(which_chamber, rollcalls, votes, members) {
                 };
 
     chamber.members = members;
+    chamber.party_nominate = party_nominate_means(members);
     // width of a vote matrix row
     chamber.n_members = 0;
     for (const mem of members) {
@@ -476,7 +483,8 @@ function show_member_popup(seat_el, persist) {
         popup.setAttribute("persist", "false");
         seat_el.setAttribute("stroke", "#000");
     }
-    popup.innerHTML = member[MEM.bioname];
+    const info = party_info[member[MEM.party_code]];
+    popup.innerHTML = `${member[MEM.bioname]}<br>${info ? info.name + ", " : ""}${member[MEM.state]}`;
     st.over_seat = seat_el;
 }
 
@@ -552,21 +560,22 @@ function update_label(rollcall, vote_cmp) {
             let n_others = 0; // Unknown party, hence "Other"
             for (let j=0; j<good_guys.length; j++) {
                 let e = good_guys[j];
-                if (party_short[e[0]]) {
-                    const color = vote_colors[vote_types[i]][e[0]];
+                const info = party_info[e[0]];
+                if (info) {
+                    const color = vote_color(vote_types[i], e[0]);
                     const badge_color = badge_text_color(color);
                     // const border = badge_color === "black" ? "border: 1px solid #404040;" : "";
                     const border = "border: 1px solid #202020;"
-                    parts.push(`<span style="background-color:${color};color:${badge_color};border-radius:4px;${border}padding:0 5px">${party_short[e[0]]}: ${e[1]}</span>`);
+                    parts.push(`<span style="background-color:${color};color:${badge_color};border-radius:4px;${border}padding:0 5px" title="${info.name}">${info.short}: ${e[1]}</span>`);
                 } else {
                     n_others += e[1];
                 }
             }
             if (n_others) {
-                const color = vote_colors[vote_types[i]][328];
+                const color = vote_color(vote_types[i], 328);
                 const badge_color = badge_text_color(color);
                 const border = "border: 1px solid #202020;"
-                parts.push(`<span style="background-color:${color};color:${badge_color};border-radius:4px;${border}padding:0 5px">O: ${n_others}</span>`);
+                parts.push(`<span style="background-color:${color};color:${badge_color};border-radius:4px;${border}padding:0 5px" title="Other">O: ${n_others}</span>`);
             }
             text =  "(" + parts.join(", ") + ")";
         } else {
@@ -610,7 +619,7 @@ function load_rollcall(chamber, rollnum) {
             present.push(member);
         }
     }
-    present.sort((a, b) => chamber_order_score(b)-chamber_order_score(a));
+    present.sort((a, b) => compare_seating(chamber, a, b));
 
     chamber.seats = chamber_seats(chamber.which, present.length);
     chamber.icpsr_to_seat = {};
@@ -622,8 +631,7 @@ function load_rollcall(chamber, rollnum) {
         const party_code = member[MEM.party_code];
         const vote = votes[row_start+Number(member[MEM.chamber_col_key])];
         const vote_code = vote_codes[vote] ? vote_codes[vote] : "skip";
-        const fill = vote_colors[vote_code][party_code] ? vote_colors[vote_code][party_code]
-            : vote_colors[vote_code][328];
+        const fill = vote_color(vote_code, party_code);
         if (vote_cmp[vote_code][party_code]) {
             vote_cmp[vote_code][party_code] += 1;
         } else {
@@ -770,7 +778,7 @@ function select_member_result(el)
     unselect_member_result(results_box);
     results_box.setAttribute("sel-index", Number(el.getAttribute("i")));
     results_box.setAttribute("sel-icpsr", Number(el.getAttribute("icpsr")));
-    el.style.backgroundColor = "#ddd";
+    el.style.backgroundColor = "#d8d8d8";
     my_scroll_into_view(el, results_box);
 }
 

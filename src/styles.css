@@ -286,6 +286,11 @@ mark {
 }
 
 #member-popup {
+/*  display: flex;
+  flex-direction: row;
+  align-items: center;
+*/
+  box-sizing: border-box;
   visibility: hidden;
   z-index: 1;
   position: absolute;
