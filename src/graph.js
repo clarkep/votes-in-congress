@@ -9,7 +9,10 @@ var st = {
     members: null,
     // processed: seats are assigned per rollcall, see load_rollcall
     chamber: null,
+    // element of seat with the popup open
     over_seat: null,
+    // seat whose popup was closed with escape
+    closed_seat: null,
     // pending while the mouse is in the popup's safe zone, see chamber_mousemove
     safe_zone_timer: null,
     cur_rollcall_button: null,
@@ -686,9 +689,10 @@ function chamber_mousemove(event) {
 function update_hover(elem, safe_zone_cb, x, y) {
     const popup = document.querySelector("#member-popup");
     if (!elem || popup.getAttribute("persist") === "true" || elem === st.over_seat
-        || popup.contains(elem)) {
+        || elem === st.closed_seat || popup.contains(elem)) {
         return;
     }
+    st.closed_seat = null;
     if (safe_zone_cb && st.over_seat && in_popup_safe_zone(x, y, popup)) {
         safe_zone_cb();
         return;
@@ -736,6 +740,15 @@ function chamber_mousedown(event) {
                 return;
             }
         }
+        close_popup();
+    }
+}
+
+function document_keydown(event) {
+    if (event.key === "Escape" && st.over_seat) {
+        // otherwise a mouse resting in the safe zone could open another popup
+        clearTimeout(st.safe_zone_timer);
+        st.closed_seat = st.over_seat;
         close_popup();
     }
 }
@@ -1397,6 +1410,7 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     if (!st.initialized) {
         setup_search_bars();
         setup_congress_selector(congress_n);
+        document.addEventListener("keydown", document_keydown);
         st.initialized = true;
     }
 

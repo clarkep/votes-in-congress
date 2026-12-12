@@ -218,7 +218,7 @@ mark {
 .seat {
   transform-box: fill-box;
   transform-origin: center;
-  transition: fill 100ms ease-out, stroke 100ms ease-out, stroke-width 100ms ease-out;
+  transition: fill 0ms ease-out, stroke 0ms ease-out, stroke-width 0ms ease-out;
   /* fraction oklch lightness moves toward white */
   --fill-lighten: 0.4;
 }
