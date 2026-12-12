@@ -215,6 +215,24 @@ mark {
   box-sizing: border-box;
 }
 
+.seat {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: fill 100ms ease-out, stroke 100ms ease-out, stroke-width 100ms ease-out;
+  /* fraction oklch lightness moves toward white */
+  --fill-lighten: 0.4;
+}
+
+.seat[over] {
+  fill: oklch(from var(--fill) calc(l + (1 - l) * var(--fill-lighten)) c h);
+  stroke: #b0b0b0;
+  stroke-width: 1.3px;
+}
+
+.seat[over="persist"] {
+  stroke: #0ff;
+}
+
 #chamber-rollcall-info {
   /* position: absolute; */
   left: 0px;

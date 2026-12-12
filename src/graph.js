@@ -420,9 +420,13 @@ function dist(x1, y1, x2, y2) {
     return ((x2-x1)**2 + (y2-y1)**2)**0.5;
 }
 
+// Back to a seat without a popup. Its size and stroke animate back, see .seat[over] in the css.
+function unhighlight_seat(seat_el) {
+    seat_el.removeAttribute("over");
+}
+
 function close_popup() {
-    st.over_seat.setAttribute("stroke-width", "1");
-    st.over_seat.setAttribute("stroke", "#000");
+    unhighlight_seat(st.over_seat);
     st.over_seat = null;
     const popup = document.getElementById("member-popup");
     popup.setAttribute("persist", "false");
@@ -430,13 +434,19 @@ function close_popup() {
 }
 
 function show_member_popup(seat_el, persist) {
-    if (st.over_seat) {
-        st.over_seat.setAttribute("stroke-width", "1");
-        st.over_seat.setAttribute("stroke", "#000");
+    if (st.over_seat && st.over_seat !== seat_el) {
+        unhighlight_seat(st.over_seat);
     }
+    // The seat grows while it has the popup. It is drawn last so that its neighbors don't cover it.
+    // This is before the rect is read, which makes the move take effect, so that the growth
+    // animates from the seat's current size.
+    if (seat_el.parentNode && seat_el !== seat_el.parentNode.lastElementChild) {
+        seat_el.parentNode.appendChild(seat_el);
+    }
+    // The seat's size may be mid-animation, but its center and its radius attribute are fixed
     const rect = seat_el.getBoundingClientRect();
-    const elem_x = rect.x;
-    const elem_y = rect.y;
+    const seat_x = rect.x + rect.width / 2;
+    const seat_y = rect.y + rect.height / 2;
     const no_hit_r = 0;
     const popup = document.querySelector("#member-popup");
     const icpsr = seat_el.getAttribute("icpsr");
@@ -449,27 +459,23 @@ function show_member_popup(seat_el, persist) {
     const parent_x = parent_rect.x;
     const parent_y = parent_rect.y;
     popup.style.visibility = "visible";
-    const r = (rect.width / 2);
+    const r = Number(seat_el.getAttribute("r")) * st.chamber_svg.getScreenCTM().a;
     const gap = 12;
     // Viewport coordinates. Centered above the seat, moved over to stay on screen, and below the
     // seat if there is no room above.
     const margin = 4;
     const max_left = document.documentElement.clientWidth - margin - popup_rect.width;
-    const left = Math.max(margin, Math.min(elem_x + r - popup_rect.width / 2.0, max_left));
-    let top = elem_y - gap - popup.clientHeight;
+    const left = Math.max(margin, Math.min(seat_x - popup_rect.width / 2.0, max_left));
+    let top = seat_y - r - gap - popup.clientHeight;
     if (top < margin) {
-        top = rect.bottom + gap;
+        top = seat_y + r + gap;
     }
     popup.style.left = Math.round(left - parent_x)+"px";
     popup.style.top = Math.round(top - parent_y)+"px";
-    if (persist) {
-        popup.setAttribute("persist", "true");
-        seat_el.setAttribute("stroke", "#0ff");
-        seat_el.setAttribute("stroke-width", "1");
-    } else {
-        popup.setAttribute("persist", "false");
-        seat_el.setAttribute("stroke", "#000");
-    }
+    popup.setAttribute("persist", persist ? "true" : "false");
+    // The css lightens the seat's colors from these. It can't read the fill attribute itself.
+    seat_el.style.setProperty("--fill", seat_el.getAttribute("fill"));
+    seat_el.setAttribute("over", persist ? "persist" : "hover");
     st.over_seat = seat_el;
 }
 
