@@ -21,6 +21,8 @@ var st = {
     chamber_pointer_type: null,
     // pending while the mouse is in the popup's safe zone, see chamber_mousemove
     safe_zone_timer: null,
+    // counts calls to fetch_congress_run_main, so that a fetch that was overtaken is dropped
+    fetch_seq: 0,
     cur_rollcall_button: null,
     // Search indices. null: not loaded (yet), false: failed to load.
     member_index: null,
@@ -35,6 +37,7 @@ var st = {
 
 const HOUSE = 0;
 const SENATE = 1;
+const N_CONGRESSES = 119;
 const chamber_str = {
     [HOUSE]: "House",
     [SENATE]: "Senate",
@@ -683,7 +686,8 @@ function object_sum(obj) {
     return res;
 }
 
-function load_rollcall(chamber, rollnum) {
+// from_url: the rollcall came from a URL, so a history entry won't be pushed.
+function load_rollcall(chamber, rollnum, from_url) {
     // The chamber is rebuilt for every rollcall from the members who have a row
     // in the vote data for it. Nobody is assumed to be in office between their rows.
     if (st.over_seat) {
@@ -734,6 +738,10 @@ function load_rollcall(chamber, rollnum) {
     update_chamber_rollcall_info(rc);
     update_label(rc, vote_cmp);
     fit_rollcall_info();
+    update_route(from_url);
+    // after the URL, so that a history entry left behind keeps its own title
+    const chamber_name = chamber.which === HOUSE ? "House" : "Senate";
+    document.title = `Votes in Congress | ${ordinal(st.congress_n)} ${chamber_name}, vote ${rollnum}`;
 }
 
 // This handles mouse moves for the whole document. That way it can remove the popup when necessary
@@ -1362,7 +1370,72 @@ function rollcall_table_mousedown(ev) {
     }
 }
 
+/***************************************** Routing ************************************************/
+
+// The URL hash contains congress, chamber and rollcall, e.g. "#/119/house/12".
+
+function route_hash() {
+    const chamber = st.chamber.which === HOUSE ? "house" : "senate";
+    return `#/${st.congress_n}/${chamber}/${st.chamber.rollcall}`;
+}
+
+// Returns { congress, chamber, rollnum }, or null if the hash is invalid. Rollcall is optional.
+function parse_route(hash) {
+    const m = /^#\/(\d+)\/(house|senate)(?:\/(\d+))?\/?$/i.exec(hash);
+    if (!m) {
+        return null;
+    }
+    const congress = Number(m[1]);
+    if (congress < 1 || congress > N_CONGRESSES) {
+        return null;
+    }
+    return { congress: congress,
+             chamber: m[2].toLowerCase() === "house" ? HOUSE : SENATE,
+             rollnum: Math.max(1, Number(m[3] || 1)) };
+}
+
+// Update the URL the current state. If from_url, don't push a history entry, but correct the
+// current one in case of e.g. a rollcall number that is too high.
+function update_route(from_url) {
+    const hash = route_hash();
+    if (location.hash === hash) {
+        return;
+    }
+    if (from_url) {
+        history.replaceState(null, "", hash);
+    } else {
+        history.pushState(null, "", hash);
+    }
+}
+
+// Back, forward, or an edited URL. pushState and replaceState don't fire this.
+function route_changed() {
+    const route = parse_route(location.hash);
+    if (!route) {
+        if (st.chamber) {
+            history.replaceState(null, "", route_hash());
+        }
+        return;
+    }
+    if (st.chamber && route.congress === st.congress_n && route.chamber === st.chamber.which) {
+        // drop any fetch still on its way, and put back the selectors it set
+        st.fetch_seq += 1;
+        set_selectors(route.congress, route.chamber);
+        st.chamber.rollcall = Math.max(1, Math.min(route.rollnum, st.chamber.rollcalls.length));
+        load_rollcall(st.chamber, st.chamber.rollcall, true);
+        refresh_rollcall_table();
+    } else {
+        fetch_congress_run_main(route.congress, route.chamber,
+                                { rollnum: route.rollnum }, true);
+    }
+}
+
 /************************************** Selectors / main ******************************************/
+
+function set_selectors(congress_n, chamber) {
+    document.querySelector("#select-congress").value = congress_n.toString();
+    document.querySelector("#select-chamber").value = chamber === HOUSE ? "House" : "Senate";
+}
 
 function congress_or_chamber_selected(event) {
     const select_congress = document.querySelector("#select-congress");
@@ -1373,8 +1446,7 @@ function congress_or_chamber_selected(event) {
 
 function setup_congress_selector(initial_congress_n) {
     const selector = document.querySelector("#select-congress")
-    const n_congresses = 119;
-    for (let i=1; i<n_congresses+1; i++) {
+    for (let i=1; i<N_CONGRESSES+1; i++) {
         const c = document.createElement("option");
         c.setAttribute("value", i.toString());
         const start_year = 1789 + 2*(i-1);
@@ -1438,7 +1510,7 @@ function member_vote_range(chamber, member) {
 }
 
 // target: optional rollcall or member to show, see fetch_congress_run_main
-function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chamber, target) {
+function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chamber, target, from_url) {
     if (st.over_seat) {
         close_popup();
     }
@@ -1455,7 +1527,8 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
 
     let target_member = null;
     if (target && target.rollnum) {
-        st.chamber.rollcall = target.rollnum;
+        // a rollcall number from the URL can be too high
+        st.chamber.rollcall = Math.max(1, Math.min(target.rollnum, st.chamber.rollcalls.length));
     } else if (target && target.icpsr) {
         target_member = st.members.find(mem => Number(mem[MEM.icpsr]) === target.icpsr);
         const range = target_member ? member_vote_range(st.chamber, target_member) : null;
@@ -1470,11 +1543,13 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     const select_chamber = document.querySelector("#select-chamber");
     select_chamber.addEventListener("change", congress_or_chamber_selected);
 
-    load_rollcall(st.chamber, st.chamber.rollcall);
+    load_rollcall(st.chamber, st.chamber.rollcall, from_url);
 
     if (!st.initialized) {
         setup_search_bars();
         setup_congress_selector(congress_n);
+        // the URL can start the page in the Senate
+        set_selectors(congress_n, chamber);
         document.getElementById("member-star").addEventListener("click", member_star_clicked);
         st.chamber_svg.addEventListener("pointerdown", chamber_pointerdown);
         st.chamber_svg.addEventListener("click", chamber_clicked);
@@ -1510,13 +1585,15 @@ async function fetch_gz(url) {
 }
 
 // Optional target is { rollnum } to show a rollcall, or { icpsr } to show a member in the first
-// rollcall they have a vote for.
-function fetch_congress_run_main(congress_n, chamber, target) {
+// rollcall they have a vote for. from_url is true if the target came from the URL, so a history
+// entry won't be pushed.
+function fetch_congress_run_main(congress_n, chamber, target, from_url=false) {
     if (st.initialized) {
-        document.querySelector("#select-congress").value = congress_n.toString();
-        document.querySelector("#select-chamber").value = chamber === HOUSE ? "House" : "Senate";
+        set_selectors(congress_n, chamber);
     }
     st.cur_rollcall_button = null;
+    st.fetch_seq += 1;
+    const seq = st.fetch_seq;
 
     const chamber_str = chamber == HOUSE ? "H" : "S";
     const prefix = `${DATA_DIR}/${chamber_str}${congress_n}`;
@@ -1525,7 +1602,12 @@ function fetch_congress_run_main(congress_n, chamber, target) {
     const rollcallsPromise = fetch_gz(`${prefix}_rollcalls.csv.gz`).then(buf => utf8.decode(buf));
     const votesPromise = fetch_gz(`${prefix}_votematrix.gz`);
 
-    Promise.all([membersPromise, rollcallsPromise, votesPromise]).then(values => congress_main(...values, congress_n, chamber, target));
+    Promise.all([membersPromise, rollcallsPromise, votesPromise]).then(values => {
+        // only the latest request is shown.
+        if (seq === st.fetch_seq) {
+            congress_main(...values, congress_n, chamber, target, from_url);
+        }
+    });
 }
 
 function handle_resize(event) {
@@ -1566,7 +1648,15 @@ function handle_resize(event) {
 function main() {
     window.addEventListener("resize", handle_resize);
 
-    fetch_congress_run_main(119, HOUSE);
+    window.addEventListener("hashchange", route_changed);
+    // Start from the URL if it names a vote, so that a reload stays on it
+    const route = parse_route(location.hash);
+    if (route) {
+        fetch_congress_run_main(route.congress, route.chamber,
+                                { rollnum: route.rollnum }, true);
+    } else {
+        fetch_congress_run_main(N_CONGRESSES, HOUSE, null, true);
+    }
     load_member_index();
     load_rollcall_index();
 }
