@@ -52,6 +52,7 @@ header {
 }
 
 #chamber-box {
+  --star-gold: #e3de60;
   position: relative;
   width: 70vw;
   background-color: #ffffff;
@@ -229,6 +230,11 @@ mark {
   stroke-width: 1.3px;
 }
 
+.seat[starred] {
+  stroke: var(--star-gold);
+  stroke-width: 2.0px;
+}
+
 .seat[over="persist"] {
   stroke: #0ff;
 }
@@ -304,10 +310,10 @@ mark {
 }
 
 #member-popup {
-/*  display: flex;
-  flex-direction: row;
+  display: grid;
+  grid-template-columns: auto 1fr;
   align-items: center;
-*/
+  column-gap: 5px;
   box-sizing: border-box;
   visibility: hidden;
   z-index: 1;
@@ -333,6 +339,39 @@ mark {
 /* opened by a click or a search, stays until dismissed */
 #member-popup[persist="true"] {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+
+#member-star {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  user-select: none;
+  background: transparent;
+  cursor: pointer;
+  --star-inside: transparent;
+  --star-outline: #727272;
+}
+
+#member-star:hover {
+  --star-inside: transparent;
+  --star-outline: #c0c0c0;
+}
+
+#member-star[aria-pressed="true"] {
+  --star-inside: var(--star-gold);
+  --star-outline: var(--star-gold);
+}
+
+.star-inside {
+  fill: var(--star-inside);
+}
+
+.star-outline {
+  fill: var(--star-outline);
 }
 
 .mp-name {
@@ -363,11 +402,13 @@ mark {
 }
 
 .mp-vote {
+  grid-column: 1 / -1;
   display: flex;
   /*font-weight: bold;*/
   font-style: italic;
   font-size: 0.80rem;
   align-items: center;
+  justify-content: center;
   margin-top: 4px;
   padding-top: 3px;
   border-top: 1px solid #d0d0d0;

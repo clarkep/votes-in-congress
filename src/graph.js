@@ -1,3 +1,5 @@
+const STARRED_MEMBERS_KEY = "starred_members";
+
 // app state
 var st = {
     // set to true during the first run of congress_main, after callbacks have been set up.
@@ -13,6 +15,10 @@ var st = {
     over_seat: null,
     // seat whose popup was closed with escape
     closed_seat: null,
+    // ICPSR IDs, shared across rollcalls and congresses, and kept in localStorage
+    starred_members: load_starred_members(),
+    // pointerType of the last press in the chamber: "mouse", "touch" or "pen"
+    chamber_pointer_type: null,
     // pending while the mouse is in the popup's safe zone, see chamber_mousemove
     safe_zone_timer: null,
     cur_rollcall_button: null,
@@ -455,7 +461,8 @@ function show_member_popup(seat_el, persist) {
     const icpsr = seat_el.getAttribute("icpsr");
     const member = st.chamber.icpsr_to_member[icpsr];
     // The content goes in first: the position depends on the popup's height
-    popup.innerHTML = member_popup_content(member, seat_el.getAttribute("fill"));
+    update_member_popup_content(popup, member);
+    document.getElementById("member-star").setAttribute("aria-pressed", seat_el.hasAttribute("starred"));
     popup.style.setProperty("--party-color", vote_color("yea", member[MEM.party_code]));
     const popup_rect = popup.getBoundingClientRect();
     const parent_rect = popup.parentNode.getBoundingClientRect();
@@ -482,6 +489,62 @@ function show_member_popup(seat_el, persist) {
     st.over_seat = seat_el;
 }
 
+function load_starred_members() {
+    // localStorage throws if the browser blocks it, and the value could be anything
+    try {
+        const ids = JSON.parse(localStorage.getItem(STARRED_MEMBERS_KEY));
+        return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function save_starred_members() {
+    try {
+        localStorage.setItem(STARRED_MEMBERS_KEY, JSON.stringify(st.starred_members));
+    } catch (e) {
+        // the stars still work for this page load
+    }
+}
+
+function toggle_seat_star(seat) {
+    const icpsr = Number(seat.getAttribute("icpsr"));
+    const i = st.starred_members.indexOf(icpsr);
+    const starred = i === -1;
+    if (starred) {
+        st.starred_members.push(icpsr);
+    } else {
+        st.starred_members.splice(i, 1);
+    }
+    save_starred_members();
+    seat.toggleAttribute("starred", starred);
+    if (seat === st.over_seat) {
+        document.getElementById("member-star").setAttribute("aria-pressed", starred);
+    }
+}
+
+// The star button in the popup
+function member_star_clicked(event) {
+    if (st.over_seat) {
+        toggle_seat_star(st.over_seat);
+    }
+}
+
+function chamber_pointerdown(event) {
+    st.chamber_pointer_type = event.pointerType;
+}
+
+// Clicking a seat stars or unstars its member. Except for touch, where the tap is what opens the
+// popup.
+function chamber_clicked(event) {
+    if (st.chamber_pointer_type === "touch") {
+        return;
+    }
+    if (event.target.getAttribute("class") === "seat") {
+        toggle_seat_star(event.target);
+    }
+}
+
 // e.g. "AL-3", or just the state for senators, delegates and at-large seats
 function member_constituency(member) {
     const district = Number(member[MEM.district_code]);
@@ -489,7 +552,7 @@ function member_constituency(member) {
     return numbered ? `${member[MEM.state]}-${district}` : member[MEM.state];
 }
 
-function member_popup_content(member, seat_fill) {
+function update_member_popup_content(popup, member) {
     const party_code = member[MEM.party_code];
     const info = party_info[party_code];
     let party = "";
@@ -498,10 +561,9 @@ function member_popup_content(member, seat_fill) {
     }
     const cast_code = st.chamber.votes[(st.chamber.rollcall-1)*st.chamber.n_members + Number(member[MEM.chamber_col_key])];
     const vote = cast_codes[cast_code].name ? cast_codes[cast_code].name : "Not Voting";
-    return `<div class="mp-name">${member[MEM.bioname]}</div>`
-        + `<div class="mp-party">${party}${member_constituency(member)}</div>`
-        + `<div class="mp-vote">${vote}`
-        + `</div>`;
+    popup.querySelector(".mp-name").textContent = member[MEM.bioname];
+    popup.querySelector(".mp-party").innerHTML = party + member_constituency(member);
+    popup.querySelector(".mp-vote").textContent = vote;
 }
 
 function result_short(result) {
@@ -655,6 +717,9 @@ function load_rollcall(chamber, rollnum) {
         }
         seat.setAttribute("fill", fill);
         seat.setAttribute("icpsr", icpsr);
+        if (st.starred_members.includes(Number(icpsr))) {
+            seat.setAttribute("starred", "");
+        }
         chamber.icpsr_to_seat[icpsr] = seat;
     }
     draw_chamber(chamber);
@@ -1410,6 +1475,9 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     if (!st.initialized) {
         setup_search_bars();
         setup_congress_selector(congress_n);
+        document.getElementById("member-star").addEventListener("click", member_star_clicked);
+        st.chamber_svg.addEventListener("pointerdown", chamber_pointerdown);
+        st.chamber_svg.addEventListener("click", chamber_clicked);
         document.addEventListener("keydown", document_keydown);
         st.initialized = true;
     }
