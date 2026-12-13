@@ -1482,17 +1482,29 @@ function setup_search_bars()
         st.member_more = 0;
         search_members(ev);
     });
-    search_members_input.addEventListener("focus", search_members);
-    search_members_input.addEventListener("blur", (event)=>{
+    search_members_input.addEventListener("focus", (ev) => {
+        // The results stay up while the window is inactive, so don't rebuild them when it returns.
         const results_box = document.getElementById("search-members-results");
-        results_box.style.visibility = "hidden";
+        if (results_box.style.visibility !== "visible") {
+            search_members(ev);
+        }
+    });
+    search_members_input.addEventListener("blur", (event)=>{
+        if (document.hasFocus()) {
+            const results_box = document.getElementById("search-members-results");
+            results_box.style.visibility = "hidden";
+        }
     });
     search_members_input.addEventListener("keydown", search_members_input_keydown);
 
     const search_rollcalls_input = document.getElementById("search-rollcalls-input");
     search_rollcalls_input.addEventListener("input", search_rollcalls);
     search_rollcalls_input.addEventListener("focus", (ev) => set_rollcall_search_mode(true));
-    search_rollcalls_input.addEventListener("blur", (ev) => set_rollcall_search_mode(false));
+    search_rollcalls_input.addEventListener("blur", (ev) => {
+        if (document.hasFocus()) {
+            set_rollcall_search_mode(false);
+        }
+    });
     document.getElementById("rollcalls").addEventListener("mousedown", rollcall_table_mousedown);
 }
 
