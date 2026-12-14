@@ -284,6 +284,8 @@ mark {
   position: absolute;
   top: 77%;
   left: 300px;
+  /* sized by content only so it never wraps, which can lead to being mispositioned */
+  width: max-content;
   text-align: center;
   font-size: 0.9rem;
   padding: 0px 0px;
@@ -456,6 +458,7 @@ mark {
   padding: 4px 15px 2px 5px;
   border-bottom: 1px solid black;
   width: 100%;
+  min-height: 40px;
   /* only the active button is selectable */
   user-select: none;
   position: relative;

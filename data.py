@@ -38,9 +38,7 @@ MEM_nominate_number_of_errors = 18
 MEM_conditional = 19
 MEM_nokken_poole_dim1 = 20
 MEM_nokken_poole_dim2 = 21
-MEM_first_roll = 22
-MEM_last_roll = 23
-MEM_chamber_col_key = 24
+MEM_chamber_col_key = 22
 
 RC_congress = 0
 RC_chamber = 1
@@ -199,7 +197,7 @@ def build_vote_matrix(members_path, votes_path, matrix_path):
     with open(members_path, "r", newline="", encoding="utf-8") as f:
         r = csv.reader(f)
         header = next(r)
-        assert "first_roll" in header and "last_roll" in header
+        # assert "first_roll" in header and "last_roll" in header
         if not "chamber_col_key" in header:
             header.append("chamber_col_key")
             member_rows.append(header)

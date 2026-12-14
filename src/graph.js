@@ -88,9 +88,7 @@ const MEM = {
     conditional: 19,
     nokken_pool_dim1: 20,
     nokken_pool_dim2: 21,
-    first_vote: 22,
-    last_vote: 23,
-    chamber_col_key: 24,
+    chamber_col_key: 22,
 };
 
 // rollcall columns
@@ -1141,7 +1139,7 @@ function rollcall_list_entry_content(row, label, ranges) {
     // some rollcalls have both descriptions: each gets its own line
     const details = [marked.vote_desc, marked.dtl_desc].filter(Boolean)
         .map(desc => `<div>${desc}</div>`).join("");
-    const result_str = row[RC.vote_result] ? `: <span style='font-style: normal;'<span>${row[RC.vote_result]}</span>` : "";
+    const result_str = row[RC.vote_result] ? `: <span style='font-style: normal;'>${row[RC.vote_result]}</span>` : "";
 
     return "<div style='flex: 0 0 auto; margin-right: 5px; display: flex; flex-direction: column; justify-content: center'>"
         + (label ? `<div style='color: black;'>${label}:</div>` : "")
