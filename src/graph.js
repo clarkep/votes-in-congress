@@ -1,5 +1,3 @@
-const STARRED_MEMBERS_KEY = "starred_members";
-
 // app state
 var st = {
     // set to true during the first run of congress_main, after callbacks have been set up.
@@ -15,8 +13,11 @@ var st = {
     over_seat: null,
     // seat whose popup was closed with escape
     closed_seat: null,
-    // ICPSR IDs, shared across rollcalls and congresses, and kept in localStorage
-    starred_members: load_starred_members(),
+    // ICPSR IDs, shared across rollcalls and congresses, and kept in localStorage. Loaded in main:
+    // the constants that the loading needs are not defined yet here.
+    starred_members: [],
+    // currently placed member labels, each is from make_member_label.
+    member_labels: [],
     // pointerType of the last press in the chamber: "mouse", "touch" or "pen"
     chamber_pointer_type: null,
     // pending while the mouse is in the popup's safe zone, see chamber_mousemove
@@ -38,6 +39,7 @@ var st = {
 const HOUSE = 0;
 const SENATE = 1;
 const N_CONGRESSES = 119;
+const SVG_NS = "http://www.w3.org/2000/svg";
 const chamber_str = {
     [HOUSE]: "House",
     [SENATE]: "Senate",
@@ -123,6 +125,8 @@ const VT = {
     cast_code: 4,
     prob: 5,
 };
+
+const STARRED_MEMBERS_KEY = "starred_members";
 
 /************************************** Utility ***************************************************/
 
@@ -298,6 +302,10 @@ function load_rollcall_index() {
 // Rows fill from the inside out, each starting from the right. If there are more seats than the
 // normal layout holds (delegates voting in the House, for example) they wrap onto extra rows at
 // the back.
+// The seats on the edge of the chamber get edge_dirs: the directions that point straight out of the
+// chamber from them, in degrees, for their member labels. That is along the radius for the seats
+// with no row behind them, down for the seats at the two ends of a row, and toward the center for
+// the seats of the first row, which face the open middle.
 function chamber_seats(which_chamber, how_many) {
     let svg = document.querySelector("#chamber");
     let rows, c_r, d_r, r;
@@ -333,13 +341,17 @@ function chamber_seats(which_chamber, how_many) {
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     // My: a y coordinate that points up. Transformed with svgHeight-My
     const origin_x = svgWidth / 2; const origin_My = margin + c_r;
+    // The last row can stop short of the left end. The row before it has nothing behind it from
+    // there on.
+    const last_n = how_many - (capacity - rows[rows.length-1]);
+    const last_row_end = rows[rows.length-1] > 1 ? (last_n-1) * 180. / (rows[rows.length-1]-1) : 180;
     for (var i=0; i<rows.length && seat_i<how_many; i++) {
         let theta = 0;
         let n = rows[i];
         for (let j=0; j<n && seat_i<how_many; j++) {
             let x = origin_x + r*degcos(theta);
             let My = origin_My + r*degsin(theta);
-            let circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            let circle = document.createElementNS(SVG_NS, "circle");
             circle.setAttribute("cx", x.toString()); circle.setAttribute("cy", (svgHeight - My).toString());
             circle.setAttribute("r", c_r.toString());
             circle.setAttribute("fill", "#888888");
@@ -348,6 +360,19 @@ function chamber_seats(which_chamber, how_many) {
             // XX Spots are ordered by angle, with row as a tie breaker
             circle.order = Math.floor(theta)*rows.length + i;
             circle.setAttribute("order", circle.order.toString());
+            const edge_dirs = [];
+            if (i === rows.length-1 || (i === rows.length-2 && theta > last_row_end)) {
+                edge_dirs.push(theta);
+            }
+            if (j === 0 || j === n-1) {
+                edge_dirs.push(270);
+            }
+            if (i === 0) {
+                edge_dirs.push(theta + 180);
+            }
+            if (edge_dirs.length) {
+                circle.edge_dirs = edge_dirs;
+            }
             seats.push(circle);
             theta += 180. / (n-1);
             seat_i += 1;
@@ -428,6 +453,9 @@ function draw_chamber(chamber) {
     for (let i=0; i<chamber.seats.length; i++) {
         svg.appendChild(chamber.seats[i]);
     }
+    // filled in by layout_member_labels
+    const bars = svg.appendChild(document.createElementNS(SVG_NS, "g"));
+    bars.setAttribute("id", "member-label-bars");
 }
 
 function dist(x1, y1, x2, y2) {
@@ -451,13 +479,6 @@ function show_member_popup(seat_el, persist) {
     if (st.over_seat && st.over_seat !== seat_el) {
         unhighlight_seat(st.over_seat);
     }
-    // The seat grows while it has the popup. It is drawn last so that its neighbors don't cover it.
-    // This is before the rect is read, which makes the move take effect, so that the growth
-    // animates from the seat's current size.
-    if (seat_el.parentNode && seat_el !== seat_el.parentNode.lastElementChild) {
-        seat_el.parentNode.appendChild(seat_el);
-    }
-    // The seat's size may be mid-animation, but its center and its radius attribute are fixed
     const rect = seat_el.getBoundingClientRect();
     const seat_x = rect.x + rect.width / 2;
     const seat_y = rect.y + rect.height / 2;
@@ -525,6 +546,11 @@ function toggle_seat_star(seat) {
     seat.toggleAttribute("starred", starred);
     if (seat === st.over_seat) {
         document.getElementById("member-star").setAttribute("aria-pressed", starred);
+    }
+    if (starred) {
+        add_member_label(seat);
+    } else {
+        remove_member_label(seat);
     }
 }
 
@@ -614,7 +640,7 @@ function update_chamber_rollcall_info(row) {
         + ` <span style='font-style: italic;'>${row[RC.vote_question]}</span></div></div>`;
 }
 
-function update_label(rollcall, vote_cmp) {
+function update_vote_summary(rollcall, vote_cmp) {
     const count = document.querySelector("#vote-result");
     let result_str = result_short(rollcall[RC.vote_result]);
     result_str = result_str ? result_str : rollcall[RC.vote_result];
@@ -677,7 +703,7 @@ function update_label(rollcall, vote_cmp) {
     const not_voting_label = document.querySelector("#not-voting-label");
     not_voting_label.innerHTML = `<span style="background-color:#999999;color:black;border-radius:4px;border: 1px solid #202020;padding:0 5px;" title="Not Voting: ${n_not_voting}">Not Voting: ${n_not_voting}</span>`;
 
-    reposition_label();
+    reposition_vote_summary();
 }
 
 function object_sum(obj) {
@@ -738,8 +764,10 @@ function load_rollcall(chamber, rollnum, from_url) {
         console.log(`Nay count mismatch: ${object_sum(vote_cmp.nay)} vs ${Number(rc[RC.nay_count])}`);
     }
     update_chamber_rollcall_info(rc);
-    update_label(rc, vote_cmp);
+    update_vote_summary(rc, vote_cmp);
     fit_rollcall_info();
+    // after the summary, which the labels avoid
+    layout_member_labels();
     update_route(from_url);
     // after the URL, so that a history entry left behind keeps its own title
     const chamber_name = chamber.which === HOUSE ? "House" : "Senate";
@@ -828,7 +856,7 @@ function document_keydown(event) {
     }
 }
 
-function reposition_label() {
+function reposition_vote_summary() {
     const summ = document.querySelector("#vote-summary");
     const ctm = st.chamber_svg.getScreenCTM();
     if (!ctm) {
@@ -875,8 +903,210 @@ function resize_chamber() {
         search_members_input.style.width = "300px";
     }
 
-    reposition_label();
+    reposition_vote_summary();
     fit_rollcall_info();
+    // the labels keep their font size, so they take a different share of the chamber
+    layout_member_labels();
+}
+
+/*********************************** Member labels ************************************************/
+
+// Member labels contain last name only, and appear on starred members.
+
+// Placement: seats on the edges get labels pointing out, and for everything else, short bars
+// are preferred, then labels directly on the seat, then longer bars.
+
+function member_last_name(member) {
+    return member[MEM.bioname].split(",")[0].trim();
+}
+
+function rects_overlap(a, b, pad=0) {
+    return a.x < b.x + b.w + pad && b.x < a.x + a.w + pad
+        && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
+}
+
+// bar: { x1, y1, x2, y2 }. Checked at points along it, which is enough for these sizes.
+function bar_overlaps_rect(bar, rect) {
+    const n = 8;
+    for (let i=0; i<=n; i++) {
+        const x = bar.x1 + (bar.x2 - bar.x1)*i/n, y = bar.y1 + (bar.y2 - bar.y1)*i/n;
+        if (x > rect.x && x < rect.x + rect.w && y > rect.y && y < rect.y + rect.h) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The vote summary's rect in the chamber svg's coordinates, or null
+function vote_summary_svg_rect() {
+    const ctm = st.chamber_svg.getScreenCTM();
+    if (!ctm) {
+        return null;
+    }
+    const r = document.getElementById("vote-summary").getBoundingClientRect();
+    return { x: (r.left - ctm.e)/ctm.a, y: (r.top - ctm.f)/ctm.d, w: r.width/ctm.a, h: r.height/ctm.d };
+}
+
+// Given an angle and length for a member label relative to a seat, the explicit positions of the
+// box and bar.
+// Returns { box: { x, y, w, h }, bar: { x1, y1, x2, y2 } }
+function member_label_position(seat, size, angle, bar_len) {
+    const ux = degcos(angle), uy = -degsin(angle);
+    const d = seat.r + bar_len;
+    // from the end of the bar to the label's center
+    const m = Math.max(Math.abs(ux), Math.abs(uy));
+    const cx = seat.x + ux*d + (ux/m)*size.w/2, cy = seat.y + uy*d + (uy/m)*size.h/2;
+    return {
+        box: { x: cx - size.w/2, y: cy - size.h/2, w: size.w, h: size.h },
+        bar: { x1: seat.x + ux*seat.r, y1: seat.y + uy*seat.r, x2: seat.x + ux*d, y2: seat.y + uy*d },
+    };
+}
+
+// returns; { labels, page }
+function member_label_collisions(pos, placed, obstacles) {
+    const box = pos.box, bar = pos.bar, view = obstacles.view;
+    let cost = 0;
+    if (box.x < view.x || box.y < view.y || box.x + box.w > view.x + view.w
+        || box.y + box.h > view.y + view.h) {
+        cost += 2000;
+    }
+    for (const other of placed) {
+        if (rects_overlap(box, other.box, 2)) {
+            cost += 1000;
+        }
+        if (bar_overlaps_rect(bar, other.box) || bar_overlaps_rect(other.bar, box)) {
+            cost += 200;
+        }
+    }
+    if (obstacles.summary && rects_overlap(box, obstacles.summary)) {
+        cost += 500;
+    }
+    return cost;
+}
+
+function place_member_label(seat, size, placed, obstacles) {
+    const angle_options = [90, 60, 120, 270];
+    const angle_cost = 1;
+    const length_options = [4, 8, 12, 16, 20, 24, 28, 32 ];
+    const length_cost = 20;
+    // Explicit directions given to seats on the edges of the chamber; only used if no collisions.
+    const edge_dirs = seat.edge_dirs || [];
+    for (let dir_i=0; dir_i<edge_dirs.length; dir_i++) {
+        let length = length_options[0];
+        const pos = member_label_position(seat, size, edge_dirs[dir_i], length);
+        if (member_label_collisions(pos, placed, obstacles) === 0) {
+            pos.cost = 0;
+            return pos;
+        }
+    }
+    let best = null;
+    // Centered on the seat, no bar; loses to the shortest bar.
+    const on_seat_cost = 5;
+    if (on_seat_cost !== null) {
+        best = {
+            box: { x: seat.x - size.w/2, y: seat.y - size.h/2, w: size.w, h: size.h },
+            bar: { x1: seat.x, y1: seat.y, x2: seat.x, y2: seat.y },
+        };
+        best.cost = on_seat_cost + member_label_collisions(best, placed, obstacles);
+    }
+    // Successively longer bars
+    for (let bar_i=0; bar_i<length_options.length; bar_i++) {
+        for (let angle_i=0; angle_i<angle_options.length; angle_i++) {
+            const pos = member_label_position(seat, size, angle_options[angle_i],
+                                              length_options[bar_i]);
+            pos.cost = length_cost*bar_i + angle_cost*angle_i
+                + member_label_collisions(pos, placed, obstacles);
+            if (!best || pos.cost < best.cost) {
+                best = pos;
+            }
+        }
+    }
+    return best;
+}
+
+// Reusable context for collision detection.
+function member_label_context() {
+    const svg = st.chamber_svg;
+    const layer = document.getElementById("member-labels");
+    const bars = svg.querySelector("#member-label-bars");
+    const ctm = svg.getScreenCTM();
+    if (!bars || !ctm || !(ctm.a > 0)) {
+        return null;
+    }
+    const scale = ctm.a;
+    const seats = st.chamber.seats.filter(el => el.hasAttribute("icpsr")).map(el => ({
+        el,
+        x: Number(el.getAttribute("cx")), y: Number(el.getAttribute("cy")),
+        r: Number(el.getAttribute("r")),
+        starred: el.hasAttribute("starred"),
+        edge_dirs: el.edge_dirs,
+    }));
+    // The labels can use all of the svg element, which is usually more than the viewBox: the
+    // space left over beside or above the seats
+    const svg_rect = svg.getBoundingClientRect();
+    const obstacles = {
+        view: { x: (svg_rect.left - ctm.e)/scale, y: (svg_rect.top - ctm.f)/scale,
+                w: svg_rect.width/scale, h: svg_rect.height/scale },
+        summary: vote_summary_svg_rect(),
+    };
+    // #member-labels covers the inside of the chamber box's border
+    return { layer, bars, ctm, scale, layer_rect: layer.getBoundingClientRect(), seats, obstacles };
+}
+
+// Returns { seat_el, label, line, size, box, bar, cost }
+function make_member_label(ctx, seat, placed) {
+    const icpsr = seat.el.getAttribute("icpsr");
+    const label = ctx.layer.appendChild(document.createElement("div"));
+    label.className = "member-label";
+    label.textContent = member_last_name(st.chamber.icpsr_to_member[icpsr]);
+    const label_rect = label.getBoundingClientRect();
+    const size = { w: label_rect.width / ctx.scale, h: label_rect.height / ctx.scale };
+    const pos = place_member_label(seat, size, placed, ctx.obstacles);
+    label.style.left = (ctx.ctm.e + ctx.scale*pos.box.x - ctx.layer_rect.left).toString() + "px";
+    label.style.top = (ctx.ctm.f + ctx.scale*pos.box.y - ctx.layer_rect.top).toString() + "px";
+    const line = ctx.bars.appendChild(document.createElementNS(SVG_NS, "line"));
+    for (const attr of ["x1", "y1", "x2", "y2"]) {
+        line.setAttribute(attr, pos.bar[attr].toString());
+    }
+    return { seat_el: seat.el, label, line, size, box: pos.box, bar: pos.bar, cost: pos.cost };
+}
+
+// Rebuilds the labels of all the starred members. They are placed one at a time, in the order of
+// the seats, each around the ones before it.
+function layout_member_labels() {
+    st.member_labels = [];
+    const ctx = member_label_context();
+    if (!ctx) {
+        return;
+    }
+    ctx.layer.innerHTML = "";
+    ctx.bars.innerHTML = "";
+    for (const seat of ctx.seats) {
+        if (seat.starred) {
+            st.member_labels.push(make_member_label(ctx, seat, st.member_labels));
+        }
+    }
+}
+
+function add_member_label(seat_el) {
+    const ctx = member_label_context();
+    if (!ctx) {
+        return;
+    }
+    const seat = ctx.seats.find(s => s.el === seat_el);
+    const entry = make_member_label(ctx, seat, st.member_labels);
+    // Todo: Layout once without *any* obstacles, including other labels, to detect whether other labels
+    // are causing a high cost. If so, relayout everything using a smarter iterative algorithm.
+    st.member_labels.push(entry);
+}
+
+function remove_member_label(seat_el) {
+    const i = st.member_labels.findIndex(entry => entry.seat_el === seat_el);
+    if (i !== -1) {
+        st.member_labels[i].label.remove();
+        st.member_labels[i].line.remove();
+        st.member_labels.splice(i, 1);
+    }
 }
 
 /************************************** Member search *********************************************/
@@ -1660,6 +1890,7 @@ function handle_resize(event) {
 }
 
 function main() {
+    st.starred_members = load_starred_members();
     window.addEventListener("resize", handle_resize);
 
     window.addEventListener("hashchange", route_changed);
