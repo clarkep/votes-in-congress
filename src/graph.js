@@ -319,6 +319,10 @@ function chamber_seats(which_chamber, how_many) {
         rows.push(rows[rows.length-1] + 3);
         capacity += rows[rows.length-1];
     }
+    // Unfilled rows at the back don't count for the size
+    while (rows.length > 1 && capacity - rows[rows.length-1] >= how_many) {
+        capacity -= rows.pop();
+    }
     // The viewBox fits the seats with an even margin. The svg then scales it to fit the smaller
     // of the available width and height, and centers it in the available space.
     const outer_r = r + (rows.length-1)*d_r + c_r;
