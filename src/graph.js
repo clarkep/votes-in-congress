@@ -1131,7 +1131,7 @@ function unselect_member_result(results_box) {
     const old_i = results_box.getAttribute("sel-index");
     if (old_i) {
         const old_el = member_result_els(results_box)[Number(old_i)];
-        old_el.style.backgroundColor = "#fff";
+        old_el.style.backgroundColor = "var(--search-results)";
     }
     results_box.setAttribute("sel-index", "");
     results_box.setAttribute("sel-icpsr", "");
@@ -1143,7 +1143,9 @@ function select_member_result(el)
     unselect_member_result(results_box);
     results_box.setAttribute("sel-index", Number(el.getAttribute("i")));
     results_box.setAttribute("sel-icpsr", Number(el.getAttribute("icpsr")));
-    el.style.backgroundColor = "#d8d8d8";
+    const rootStyle = getComputedStyle(document.documentElement);
+    const color = rootStyle.getPropertyValue('--rollcall-selected').trim();
+    el.style.backgroundColor = color;
     my_scroll_into_view(el, results_box);
 }
 
@@ -1445,6 +1447,13 @@ function rollcall_table(rollcalls, which_chamber, query) {
             st.chamber.rollcall_hay = rollcalls.map(rollcall_search_text);
         }
         matches = fuzzy_matches(rollcall_fuzzy, st.chamber.rollcall_hay, query);
+        tbl.style.backgroundColor = "var(--search-results)";
+        // document.documentElement.style.setProperty('--rollcall-selected', 'var(--search-result-selected)');
+        // document.documentElement.style.setProperty('--rollcall-hovered', 'var(--search-result-hovered)');
+    } else {
+        tbl.style.backgroundColor = "var(--rollcall-background)";
+        // document.documentElement.style.setProperty('--rollcall-selected', 'var(--search-result-selected)');
+        // document.documentElement.style.setProperty('--rollcall-hovered', 'var(--search-result-hovered)');
     }
     // in rollcall order, whatever the search
     for (let i=0; i<rollcalls.length; i++) {
