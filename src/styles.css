@@ -78,6 +78,24 @@ header {
 */
 }
 
+.resize-handle {
+  position: absolute;
+  top: 0px;
+  bottom: 0px;
+  width: 9px;
+  cursor: ew-resize;
+  /* the drag is not a scroll or a pinch on touch screens */
+  touch-action: none;
+}
+
+#chamber-resize {
+  right: -7px;
+}
+
+#rollcalls-resize {
+  left: -5px;
+}
+
 /* The controls above the chamber box are offset by an extra 2px for the box's border */
 #select-congress {
   position: absolute;

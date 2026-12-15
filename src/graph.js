@@ -1800,6 +1800,7 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
 
     if (!st.initialized) {
         setup_search_bars();
+        setup_resize_handles();
         setup_congress_selector(congress_n);
         // the URL can start the page in the Senate
         set_selectors(congress_n, chamber);
@@ -1896,6 +1897,48 @@ function handle_resize(event) {
     //     rollcalls_box.style.width = Math.round((rollcalls_p/both_p)*wprime).toString() + "px";
     // }
     resize_chamber();
+}
+
+const MIN_CHAMBER_WIDTH = 400;
+const MIN_ROLLCALLS_WIDTH = 150;
+
+function setup_resize_handles() {
+    const chamber_box = document.getElementById("chamber-box");
+    const rollcalls_box = document.getElementById("rollcalls-box");
+    for (const id of ["chamber-resize", "rollcalls-resize"]) {
+        const handle = document.getElementById(id);
+        let drag = null;
+        // Keeps the focus where it is, and no text selection starts
+        handle.addEventListener("mousedown", (ev) => ev.preventDefault());
+        handle.addEventListener("pointerdown", (ev) => {
+            if (ev.button !== 0) {
+                return;
+            }
+            const chamber_w = parseFloat(getComputedStyle(chamber_box).width);
+            const rollcalls_w = parseFloat(getComputedStyle(rollcalls_box).width);
+            drag = {
+                x: ev.clientX, chamber_w: chamber_w, rollcalls_w: rollcalls_w,
+                // limits of the movement: a box already under its minimum is not forced up to it
+                min_dx: Math.min(0, MIN_CHAMBER_WIDTH - chamber_w),
+                max_dx: Math.max(0, rollcalls_w - MIN_ROLLCALLS_WIDTH),
+            };
+            handle.setPointerCapture(ev.pointerId);
+        });
+        handle.addEventListener("pointermove", (ev) => {
+            if (!drag) {
+                return;
+            }
+            const dx = Math.max(drag.min_dx, Math.min(ev.clientX - drag.x, drag.max_dx));
+            // in vw, as in the stylesheet, so the boxes still scale with the window
+            const to_vw = (w) => (100 * w / window.innerWidth).toString() + "vw";
+            chamber_box.style.width = to_vw(drag.chamber_w + dx);
+            rollcalls_box.style.width = to_vw(drag.rollcalls_w - dx);
+            resize_chamber();
+        });
+        const end_drag = (ev) => { drag = null; };
+        handle.addEventListener("pointerup", end_drag);
+        handle.addEventListener("pointercancel", end_drag);
+    }
 }
 
 function main() {
