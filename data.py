@@ -111,7 +111,11 @@ def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
     reader = csv.reader(f)
     header = next(reader)
     current = [header]
+    party_col = header.index("party_code") if "party_code" in header else None
     for row in reader:
+        # Congresses 115-117 have float-formatted party codes
+        if party_col is not None and row[party_col]:
+            row[party_col] = str(int(float(row[party_col])))
         if row[ALL_chamber] != chamber:
             if chamber:
                 out = open(out_format.format(chamber_short, congress), mode="w+", newline="",\
