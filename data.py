@@ -70,6 +70,24 @@ VT_prob = 5
 ALL_congress = 0
 ALL_chamber = 1
 
+# The header of each kind of raw file. The pipeline and the site both find columns by position
+# (the constants above, and their copies in src/graph.js), so the order matters.
+RAW_FILES = ["members", "rollcalls", "votes"]
+RAW_COLUMNS = {
+    "members": ["congress", "chamber", "icpsr", "state_icpsr", "district_code", "state_abbrev",
+                "party_code", "occupancy", "last_means", "bioname", "bioguide_id", "born", "died",
+                "nominate_dim1", "nominate_dim2", "nominate_log_likelihood",
+                "nominate_geo_mean_probability", "nominate_number_of_votes",
+                "nominate_number_of_errors", "conditional", "nokken_poole_dim1",
+                "nokken_poole_dim2"],
+    "rollcalls": ["congress", "chamber", "rollnumber", "date", "session", "clerk_rollnumber",
+                  "majority_requirement", "yea_count", "nay_count", "nominate_mid_1",
+                  "nominate_mid_2", "nominate_spread_1", "nominate_spread_2",
+                  "nominate_log_likelihood", "bill_number", "vote_result", "vote_desc",
+                  "vote_question", "dtl_desc"],
+    "votes": ["congress", "chamber", "rollnumber", "icpsr", "cast_code", "prob"],
+}
+
 ####################################################################################################
 
 def download_raw(name, raw_dir="raw", tries=3):
@@ -79,7 +97,7 @@ def download_raw(name, raw_dir="raw", tries=3):
         fn = f"{name}_{kind}.csv"
         url = f"{VOTEVIEW_URL}/{kind}/{fn}"
         path = f"{raw_dir}/{fn}"
-        # Download to a temporary file so that a failed download doesn't clobber the existing one
+        # Download to a temporary file so that a failed download doesn't overwrite the existing one
         tmp_path = path + ".part"
         for attempt in range(1, tries+1):
             try:
@@ -102,6 +120,24 @@ def download_raw(name, raw_dir="raw", tries=3):
                 time.sleep(10)
         os.replace(tmp_path, path)
         print(f"Downloaded {fn} ({size/1e6:.1f} MB)")
+
+def check_raw_columns(path, kind):
+    # Stops the pipeline if a raw file doesn't have exactly the expected columns.
+    expected = RAW_COLUMNS[kind]
+    with open(path, "r", newline="", encoding="utf-8") as f:
+        header = next(csv.reader(f), [])
+    if header == expected:
+        return
+    problems = []
+    missing = [col for col in expected if col not in header]
+    unexpected = [col for col in header if col not in expected]
+    if missing:
+        problems.append("missing " + ", ".join(missing))
+    if unexpected:
+        problems.append("unexpected " + ", ".join(unexpected))
+    if not problems:
+        problems.append("columns are in a different order: " + ", ".join(header))
+    raise SystemExit(f"{path}: not the expected {kind} columns ({'; '.join(problems)})")
 
 def split_file_by_congress_and_chamber(fn, out_format, include_current=False):
     f = open(fn, "r", newline="", encoding="utf-8")
@@ -373,21 +409,19 @@ def main():
 
     if args.phase == 1 or args.phase == 0:
         print("Splitting files....")
-        if args.congress == 0:
-            split_file_by_congress_and_chamber("raw/HSall_members.csv", f"{out}/{{}}{{}}_members.csv")
-            split_file_by_congress_and_chamber("raw/HSall_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
-            split_file_by_congress_and_chamber("raw/HSall_votes.csv", f"{out}/{{}}{{}}_votes.csv")
-            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_members.csv", f"{out}/{{}}{{}}_members.csv", include_current=True)
-            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv", include_current=True)
-            split_file_by_congress_and_chamber(f"raw/HS{CURRENT_CONGRESS}_votes.csv", f"{out}/{{}}{{}}_votes.csv", include_current=True)
-        elif args.congress == CURRENT_CONGRESS:
-            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_members.csv", f"{out}/{{}}{{}}_members.csv", include_current=True)
-            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv", include_current=True)
-            split_file_by_congress_and_chamber(f"raw/HS{args.congress}_votes.csv", f"{out}/{{}}{{}}_votes.csv", include_current=True)
-        else:
-            split_file_by_congress_and_chamber("raw/HSall_members.csv", f"{out}/{{}}{{}}_members.csv")
-            split_file_by_congress_and_chamber("raw/HSall_rollcalls.csv", f"{out}/{{}}{{}}_rollcalls.csv")
-            split_file_by_congress_and_chamber("raw/HSall_votes.csv", f"{out}/{{}}{{}}_votes.csv")
+        sources = []
+        if args.congress != CURRENT_CONGRESS:
+            sources.append(("HSall", False))
+        if args.congress == 0 or args.congress == CURRENT_CONGRESS:
+            sources.append((f"HS{CURRENT_CONGRESS}", True))
+        for name, include_current in sources:
+            for kind in RAW_FILES:
+                check_raw_columns(f"raw/{name}_{kind}.csv", kind)
+        for name, include_current in sources:
+            for kind in RAW_FILES:
+                split_file_by_congress_and_chamber(f"raw/{name}_{kind}.csv",
+                                                   f"{out}/{{}}{{}}_{kind}.csv",
+                                                   include_current=include_current)
     if args.phase == 2 or args.phase == 0:
         # The indices cover every congress, whatever --congress says
         print("Building search indices")
