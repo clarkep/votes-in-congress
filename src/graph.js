@@ -778,7 +778,7 @@ function load_rollcall(chamber, rollnum, from_url) {
     update_route(from_url);
     // after the URL, so that a history entry left behind keeps its own title
     const chamber_name = chamber.which === HOUSE ? "House" : "Senate";
-    document.title = `Votes in Congress | ${ordinal(st.congress_n)} ${chamber_name}, vote ${rollnum}`;
+    document.title = `${ordinal(st.congress_n)} ${chamber_name}, vote ${rollnum} | Votearama`;
 }
 
 // This handles mouse moves for the whole document. That way it can remove the popup when necessary
@@ -1786,7 +1786,9 @@ function congress_main(members_str, rollcalls_str, votes_buf, congress_n, chambe
     st.chamber = init_chamber(chamber, st.rollcalls, st.votes, st.members);
 
     let target_member = null;
-    if (target && target.rollnum) {
+    if (target && target.latest) {
+        st.chamber.rollcall = Math.max(1, st.chamber.rollcalls.length);
+    } else if (target && target.rollnum) {
         // a rollcall number from the URL can be too high
         st.chamber.rollcall = Math.max(1, Math.min(target.rollnum, st.chamber.rollcalls.length));
     } else if (target && target.icpsr) {
@@ -1845,8 +1847,8 @@ async function fetch_gz(url) {
     return new Response(stream).arrayBuffer();
 }
 
-// Optional target is { rollnum } to show a rollcall, or { icpsr } to show a member in the first
-// rollcall they have a vote for. from_url is true if the target came from the URL, so a history
+// Optional target is { rollnum } to show a rollcall, { latest: true } to show the last rollcall,
+// or { icpsr } to show a member in the first rollcall they have a vote for. from_url is true if the target came from the URL, so a history
 // entry won't be pushed.
 function fetch_congress_run_main(congress_n, chamber, target, from_url=false) {
     if (st.initialized) {
@@ -1959,7 +1961,8 @@ function main() {
         fetch_congress_run_main(route.congress, route.chamber,
                                 { rollnum: route.rollnum }, true);
     } else {
-        fetch_congress_run_main(N_CONGRESSES, HOUSE, null, true);
+        // The default URL shows the latest House vote
+        fetch_congress_run_main(N_CONGRESSES, HOUSE, { latest: true }, true);
     }
     load_member_index();
     load_rollcall_index();
