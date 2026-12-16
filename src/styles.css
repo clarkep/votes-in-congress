@@ -1,11 +1,11 @@
 :root {
-  --main-background: #f9f7ea;
+  --main-background: #fdfdfd;
   --chamber-bg: var(--main-background);
   --rollcall-bg: var(--main-background);
   --chamber-text-bg: rgb(from var(--chamber-bg) r g b / 80%);
 
-  --rollcall-selected: #d3d1c0;
-  --rollcall-hovered: #e2e0d0;
+  --rollcall-selected: #dae1e5;
+  --rollcall-hovered: #eaedef;
 
   --search-results: var(--main-background);
   --search-result-selected: var(--rollcall-selected);
@@ -215,7 +215,7 @@ header {
 
 .search-section-header {
   color: #707070;
-  background-color: #f9faff;
+  background-color: #eff3ff;
   border-bottom: 1px solid black;
   user-select: none;
   text-transform: uppercase;
