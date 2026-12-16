@@ -13,8 +13,7 @@ var st = {
     over_seat: null,
     // seat whose popup was closed with escape
     closed_seat: null,
-    // ICPSR IDs, shared across rollcalls and congresses, and kept in localStorage. Loaded in main:
-    // the constants that the loading needs are not defined yet here.
+    // ispsrs of starred members, kept in localStorage
     starred_members: [],
     // currently placed member labels, each is from make_member_label.
     member_labels: [],
@@ -22,13 +21,13 @@ var st = {
     chamber_pointer_type: null,
     // pending while the mouse is in the popup's safe zone, see chamber_mousemove
     safe_zone_timer: null,
-    // counts calls to fetch_congress_run_main, so that a fetch that was overtaken is dropped
+    // counts calls to fetch_congress_run_main, so a fetch that was overtaken is dropped
     fetch_seq: 0,
     cur_rollcall_button: null,
     // Search indices. null: not loaded (yet), false: failed to load.
     member_index: null,
     rollcall_index: null,
-    // The rollcall table shows the search results only while the rollcall search box has the focus
+    // Should the rollcall table show search results
     rollcall_search: false,
     // Search boxes: how many times "more..." was pressed in the active search. Todo: encapsulate
     // this.
@@ -303,9 +302,7 @@ function load_rollcall_index() {
 // normal layout holds (delegates voting in the House, for example) they wrap onto extra rows at
 // the back.
 // The seats on the edge of the chamber get edge_dirs: the directions that point straight out of the
-// chamber from them, in degrees, for their member labels. That is along the radius for the seats
-// with no row behind them, down for the seats at the two ends of a row, and toward the center for
-// the seats of the first row, which face the open middle.
+// chamber from them, in degrees, for their member labels.
 function chamber_seats(which_chamber, how_many) {
     let svg = document.querySelector("#chamber");
     let rows, c_r, d_r, r;
@@ -1257,8 +1254,6 @@ function add_global_member_results(results_box, query, shown_icpsrs) {
         }
         if (n < limit) {
             let description = member_served_description(member);
-            // A member of this chamber who is not in the current rollcall also gets the rollcalls
-            // they are in
             const here = st.chamber.icpsr_to_member[member.icpsr];
             const range = here ? member_vote_range(st.chamber, here) : null;
             if (range) {
@@ -1359,7 +1354,6 @@ function search_members_input_keydown(ev) {
 
 /************************************** Rollcall table ********************************************/
 
-// The parts of a rollcall that are searched, in the order they are in the searched text
 const RC_SEARCH_COLS = ["bill_number", "vote_desc", "vote_question", "dtl_desc"];
 
 function rollcall_search_text(row) {
@@ -1454,13 +1448,11 @@ function rollcall_table(rollcalls, which_chamber, query) {
             st.chamber.rollcall_hay = rollcalls.map(rollcall_search_text);
         }
         matches = fuzzy_matches(rollcall_fuzzy, st.chamber.rollcall_hay, query);
+        // These colors are the same, and they should stay that way because the highlight colors
+        // aren't updated as well. It was useful for testing color schemes, though.
         tbl.style.backgroundColor = "var(--search-results)";
-        // document.documentElement.style.setProperty('--rollcall-selected', 'var(--search-result-selected)');
-        // document.documentElement.style.setProperty('--rollcall-hovered', 'var(--search-result-hovered)');
     } else {
         tbl.style.backgroundColor = "var(--rollcall-background)";
-        // document.documentElement.style.setProperty('--rollcall-selected', 'var(--search-result-selected)');
-        // document.documentElement.style.setProperty('--rollcall-hovered', 'var(--search-result-hovered)');
     }
     // in rollcall order, whatever the search
     for (let i=0; i<rollcalls.length; i++) {
@@ -1610,10 +1602,9 @@ function rollcall_table_clicked(event) {
     }
 }
 
-// Keeps the focus in the search box when the search results are pressed. Otherwise the blur would
-// replace them with all the rollcalls before a click arrives.
 function rollcall_table_mousedown(ev) {
     if (rollcall_query()) {
+        // Keeps the focus in the search box when the search results are pressed.
         ev.preventDefault();
     }
 }
@@ -1714,9 +1705,8 @@ function search_rollcalls(ev)
     refresh_rollcall_table();
 }
 
-// Keeps the focus in the search box when the results are pressed, with any button. Otherwise the
-// blur would hide them before a click arrives.
 function search_members_results_mousedown(ev) {
+    // Keeps the focus in the search box when results are pressed.
     ev.preventDefault();
 }
 
@@ -1756,7 +1746,6 @@ function setup_search_bars()
     document.getElementById("rollcalls").addEventListener("mousedown", rollcall_table_mousedown);
 }
 
-// The first and last rollcalls the member has a row in the vote data for, or null if there are none
 function member_vote_range(chamber, member) {
     const col = Number(member[MEM.chamber_col_key]);
     let first = 0, last = 0;
@@ -1848,8 +1837,8 @@ async function fetch_gz(url) {
 }
 
 // Optional target is { rollnum } to show a rollcall, { latest: true } to show the last rollcall,
-// or { icpsr } to show a member in the first rollcall they have a vote for. from_url is true if the target came from the URL, so a history
-// entry won't be pushed.
+// or { icpsr } to show a member in their first rollcall. from_url is true if the target came from
+// a URL, so a history entry won't be pushed.
 function fetch_congress_run_main(congress_n, chamber, target, from_url=false) {
     if (st.initialized) {
         set_selectors(congress_n, chamber);

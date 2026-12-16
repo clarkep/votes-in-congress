@@ -70,9 +70,8 @@ VT_prob = 5
 ALL_congress = 0
 ALL_chamber = 1
 
-# The header of each kind of raw file. The pipeline and the site both find columns by position
-# (the constants above, and their copies in src/graph.js), so the order matters.
 RAW_FILES = ["members", "rollcalls", "votes"]
+# column names for check_raw_columns
 RAW_COLUMNS = {
     "members": ["congress", "chamber", "icpsr", "state_icpsr", "district_code", "state_abbrev",
                 "party_code", "occupancy", "last_means", "bioname", "bioguide_id", "born", "died",
