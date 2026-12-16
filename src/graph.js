@@ -404,13 +404,20 @@ function party_nominate_means(members) {
     return means;
 }
 
+function party_seating_score(chamber, mem) {
+    if (Number(mem[MEM.party_code]) === 328) {
+        return Number(mem[MEM.nominate_dim1]);
+    }
+    return chamber.party_nominate[mem[MEM.party_code]];
+}
+
 // Seating order: parties by descending average NOMINATE score, then members within a party by
-// descending score.
+// descending score. Independents are each their own party.
 function compare_seating(chamber, a, b) {
     const party_a = a[MEM.party_code];
     const party_b = b[MEM.party_code];
     if (party_a !== party_b) {
-        const diff = chamber.party_nominate[party_b] - chamber.party_nominate[party_a];
+        const diff = party_seating_score(chamber, b) - party_seating_score(chamber, a);
         return diff ? diff : Number(party_b) - Number(party_a);
     }
     return Number(b[MEM.nominate_dim1]) - Number(a[MEM.nominate_dim1]);
