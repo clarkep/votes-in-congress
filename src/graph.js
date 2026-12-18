@@ -812,7 +812,7 @@ function update_hover(elem, safe_zone_cb, x, y) {
 }
 
 // Whether the point (viewport coordinates) is in the triangle between the center of the popup's seat
-// and the edge of the popup that faces it. The mouse can cross it to reach the popup.
+// and a base along the edge of the popup that faces it. The mouse can cross it to reach the popup.
 function in_popup_safe_zone(x, y, popup) {
     const p = popup.getBoundingClientRect();
     const s = st.over_seat.getBoundingClientRect();
@@ -827,7 +827,13 @@ function in_popup_safe_zone(x, y, popup) {
     if (!(t >= 0)) {
         return false;
     }
-    return x >= seat_x + t*(p.left - seat_x) && x <= seat_x + t*(p.right - seat_x);
+    // The base covers base_half_w on either side of both the seat center and the popup center,
+    // which differ when the popup is shifted to fit the viewport, but no more than the popup's width.
+    const base_half_w = 50;
+    const popup_x = p.left + p.width / 2;
+    const x0 = Math.max(p.left, Math.min(seat_x, popup_x) - base_half_w);
+    const x1 = Math.min(p.right, Math.max(seat_x, popup_x) + base_half_w);
+    return x >= seat_x + t*(x0 - seat_x) && x <= seat_x + t*(x1 - seat_x);
 }
 
 function chamber_mousedown(event) {
